@@ -240,6 +240,7 @@
       <div class="zone-enregistrement">
         <button type="button" id="bouton-enregistrer" class="bouton-micro">Démarrer</button>
         <div id="chrono-enregistrement" class="chrono">00:00</div>
+        <p id="etat-anti-veille" class="infos" aria-live="polite"></p>
       </div>
 
       <p id="message-enregistrement" class="message" role="status"></p>
@@ -358,6 +359,12 @@
       </div>
 
       <p id="message-reglages" class="message" role="status"></p>
+
+      <label class="etiquette">Écran</label>
+      <label class="ligne-case" for="case-anti-veille">
+        <input type="checkbox" id="case-anti-veille" checked>
+        <span>Garder l'écran allumé pendant l'enregistrement et la transcription (consomme un peu plus de batterie).</span>
+      </label>
 
       <label class="etiquette">Historique</label>
       <label class="ligne-case" for="case-conserver-audio-imports">
@@ -499,6 +506,10 @@
     var enFinalisation = false;     // vrai entre l'appui sur Arrêter et le vrai arrêt
     var DELAI_CHAUFFE_MICRO = 300;          // ms d'attente après l'ouverture du micro, avant d'enregistrer
     var DELAI_FIN_ENREGISTREMENT = 700;     // ms enregistrées en plus après l'appui sur Arrêter
+    var arretDemandeParUtilisateur = false; // faux si c'est le téléphone qui a coupé l'enregistrement
+    var dernierSonRecuA = 0;                // heure du dernier morceau de son reçu
+    var surveillanceMicro = null;           // { debutCoupure, coupuresSecondes } : coupures du micro par le téléphone
+    var DUREE_MIN_COUPURE_SIGNALEE = 1;     // s : en dessous, une coupure n'est pas signalée
 
     var boutonEnregistrer = document.getElementById('bouton-enregistrer');
     var chronoEnregistrement = document.getElementById('chrono-enregistrement');
@@ -554,12 +565,20 @@
         enregistreurAudio = format ? new MediaRecorder(flux, { mimeType: format }) : new MediaRecorder(flux);
 
         enregistreurAudio.addEventListener('dataavailable', function (evenement) {
-          if (evenement.data && evenement.data.size > 0) morceauxAudio.push(evenement.data);
+          if (evenement.data && evenement.data.size > 0) {
+            morceauxAudio.push(evenement.data);
+            dernierSonRecuA = Date.now();
+          }
         });
         enregistreurAudio.addEventListener('stop', terminerEnregistrement);
+        enregistreurAudio.addEventListener('error', interrompreEnregistrement);
 
+        arretDemandeParUtilisateur = false;
+        surveillerMicro(flux);
         enregistreurAudio.start(1000); // un morceau par seconde
         debutEnregistrement = Date.now();
+        dernierSonRecuA = debutEnregistrement;
+        activerAntiVeille('enregistrement');
         chronoEnregistrement.textContent = '00:00';
         minuteurChrono = setInterval(mettreAJourChrono, 250);
         enPreparation = false;
@@ -591,6 +610,7 @@
     function arreterEnregistrement() {
       if (!enregistreurAudio || enregistreurAudio.state === 'inactive' || enFinalisation) return;
       enFinalisation = true;
+      arretDemandeParUtilisateur = true;
       boutonEnregistrer.disabled = true;
       boutonEnregistrer.textContent = 'Finalisation…';
       afficherMessageEnregistrement('Finalisation…', '');
@@ -601,11 +621,49 @@
       }, DELAI_FIN_ENREGISTREMENT);
     }
 
+    // Surveille le micro : le téléphone peut le couper (écran éteint, appel, autre appli qui le prend).
+    function surveillerMicro(flux) {
+      surveillanceMicro = { debutCoupure: null, coupuresSecondes: 0 };
+      flux.getAudioTracks().forEach(function (piste) {
+        piste.addEventListener('mute', function () {
+          if (surveillanceMicro && surveillanceMicro.debutCoupure === null) surveillanceMicro.debutCoupure = Date.now();
+        });
+        piste.addEventListener('unmute', terminerCoupureMicro);
+        piste.addEventListener('ended', interrompreEnregistrement); // micro définitivement repris
+      });
+    }
+
+    function terminerCoupureMicro() {
+      if (!surveillanceMicro || surveillanceMicro.debutCoupure === null) return;
+      surveillanceMicro.coupuresSecondes += (Date.now() - surveillanceMicro.debutCoupure) / 1000;
+      surveillanceMicro.debutCoupure = null;
+    }
+
+    // Le téléphone a arrêté le micro : on termine proprement pour garder ce qui a été enregistré.
+    function interrompreEnregistrement() {
+      if (!enregistreurAudio || enregistreurAudio.state === 'inactive' || arretDemandeParUtilisateur) return;
+      try { enregistreurAudio.stop(); } catch (erreur) { terminerEnregistrement(); }
+    }
+
+    // Au retour sur l'appli (écran rallumé, retour d'une autre appli) : vérifie que le micro tourne toujours.
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState !== 'visible' || !fluxMicro || !enregistreurAudio) return;
+      var microCoupe = fluxMicro.getAudioTracks().some(function (piste) { return piste.readyState === 'ended'; });
+      if (microCoupe || enregistreurAudio.state === 'inactive') interrompreEnregistrement();
+    });
+
     // Appelée quand l'enregistreur s'arrête : assemble le son et prépare la réécoute.
     function terminerEnregistrement() {
+      if (!enregistreurAudio && !fluxMicro) return; // déjà terminé
       clearInterval(minuteurChrono);
       arreterTranscriptionDirecte();
-      var dureeSecondes = (Date.now() - debutEnregistrement) / 1000;
+      relacherAntiVeille('enregistrement');
+      var interrompu = !arretDemandeParUtilisateur;
+      terminerCoupureMicro();
+      var coupuresSecondes = surveillanceMicro ? surveillanceMicro.coupuresSecondes : 0;
+      surveillanceMicro = null;
+      // Si le téléphone a coupé, la durée s'arrête au dernier son reçu.
+      var dureeSecondes = ((interrompu ? Math.max(dernierSonRecuA, debutEnregistrement) : Date.now()) - debutEnregistrement) / 1000;
       infosDernierEnregistrement = { date: new Date(), dureeSecondes: dureeSecondes, nomFichierAudio: '' };
       if (fluxMicro) {
         fluxMicro.getTracks().forEach(function (piste) { piste.stop(); });
@@ -633,7 +691,15 @@
       infosEnregistrement.textContent = 'Durée : ' + formaterDuree(dureeSecondes) +
         ' · Taille : ' + tailleMo + ' Mo · Format : ' + type.split(';')[0];
       zoneReecoute.hidden = false;
-      afficherMessageEnregistrement('Enregistrement terminé. Tu peux le réécouter.', 'succes');
+      if (interrompu) {
+        afficherMessageEnregistrement('⚠ Enregistrement interrompu par le téléphone (écran éteint, appel ou micro pris par une autre appli). ' +
+          'Les ' + formaterDuree(dureeSecondes) + ' enregistrées avant sont gardées dans l\'historique et transcrites.', 'erreur');
+      } else if (coupuresSecondes >= DUREE_MIN_COUPURE_SIGNALEE) {
+        afficherMessageEnregistrement('Enregistrement terminé, mais ⚠ le téléphone a coupé le micro pendant environ ' +
+          Math.round(coupuresSecondes) + ' s (écran éteint ?) : ce passage est silencieux.', 'erreur');
+      } else {
+        afficherMessageEnregistrement('Enregistrement terminé. Tu peux le réécouter.', 'succes');
+      }
 
       // Sauvegarde tout de suite (avec l'audio) : rien n'est perdu si la transcription échoue.
       promesseEntreeEnregistrement = ajouterAuHistorique({
@@ -795,11 +861,104 @@
     // découpage en morceaux (voir plus bas) ; pour une vidéo, seul le son est extrait et envoyé.
     // suivi(message, textePartiel) est appelée pour afficher la progression.
     function transcrireAudio(fichierAudio, nomFichier, suivi) {
-      if (fichierAudio.size <= TAILLE_MAX_FICHIER_GROQ && !estVideo(fichierAudio)) {
-        return transcrireAvecWhisper(fichierAudio, nomFichier);
-      }
-      return transcrireParMorceaux(fichierAudio, nomFichier, suivi || function () {});
+      activerAntiVeille('transcription'); // écran allumé : le téléphone ne met pas l'appli en pause
+      var travail = (fichierAudio.size <= TAILLE_MAX_FICHIER_GROQ && !estVideo(fichierAudio))
+        ? transcrireAvecWhisper(fichierAudio, nomFichier)
+        : transcrireParMorceaux(fichierAudio, nomFichier, suivi || function () {});
+      var finir = function () { relacherAntiVeille('transcription'); };
+      travail.then(finir, finir);
+      return travail;
     }
+
+    // ---------- Anti-veille : garder l'écran allumé (Wake Lock) ----------
+    // Plusieurs « raisons » peuvent demander l'écran allumé (enregistrement, transcription) :
+    // il reste allumé tant qu'au moins une est active.
+    var NOM_STOCKAGE_ANTI_VEILLE = 'transcripteur_anti_veille';
+    var raisonsAntiVeille = {};        // raison -> nombre de demandes en cours
+    var verrouEcran = null;            // le verrou accordé par le navigateur
+    var demandeVerrouEnCours = false;
+    var antiVeilleRefusee = false;     // vrai si le téléphone ne permet pas de garder l'écran allumé
+    var etatAntiVeille = document.getElementById('etat-anti-veille');
+    var caseAntiVeille = document.getElementById('case-anti-veille');
+
+    function antiVeilleSouhaitee() {
+      try { return localStorage.getItem(NOM_STOCKAGE_ANTI_VEILLE) !== 'non'; } catch (erreur) { return true; }
+    }
+
+    function antiVeilleNecessaire() {
+      if (!antiVeilleSouhaitee()) return false;
+      return Object.keys(raisonsAntiVeille).some(function (raison) { return raisonsAntiVeille[raison] > 0; });
+    }
+
+    function activerAntiVeille(raison) {
+      raisonsAntiVeille[raison] = (raisonsAntiVeille[raison] || 0) + 1;
+      demanderVerrouEcran();
+      afficherEtatAntiVeille();
+    }
+
+    function relacherAntiVeille(raison) {
+      if (raisonsAntiVeille[raison] > 0) raisonsAntiVeille[raison]--;
+      if (!antiVeilleNecessaire()) libererVerrouEcran();
+      afficherEtatAntiVeille();
+    }
+
+    function libererVerrouEcran() {
+      if (!verrouEcran) return;
+      var verrou = verrouEcran;
+      verrouEcran = null;
+      verrou.release().catch(function () {});
+    }
+
+    function demanderVerrouEcran() {
+      if (!antiVeilleNecessaire() || verrouEcran || demandeVerrouEnCours || document.visibilityState !== 'visible') return;
+      if (!navigator.wakeLock || !navigator.wakeLock.request) {
+        antiVeilleRefusee = true;
+        afficherEtatAntiVeille();
+        return;
+      }
+      demandeVerrouEnCours = true;
+      navigator.wakeLock.request('screen').then(function (verrou) {
+        demandeVerrouEnCours = false;
+        antiVeilleRefusee = false;
+        if (!antiVeilleNecessaire()) { verrou.release().catch(function () {}); return; }
+        verrouEcran = verrou;
+        // Le navigateur relâche le verrou tout seul quand l'appli passe en arrière-plan.
+        verrou.addEventListener('release', function () {
+          if (verrouEcran === verrou) verrouEcran = null;
+          afficherEtatAntiVeille();
+        });
+        afficherEtatAntiVeille();
+      }).catch(function () {
+        demandeVerrouEnCours = false;
+        antiVeilleRefusee = true; // non pris en charge, ou mode économie d'énergie
+        afficherEtatAntiVeille();
+      });
+    }
+
+    // Le texte sous le chrono n'apparaît que pendant un enregistrement.
+    function afficherEtatAntiVeille() {
+      if (!(raisonsAntiVeille.enregistrement > 0) || !antiVeilleSouhaitee()) {
+        etatAntiVeille.textContent = '';
+      } else if (verrouEcran) {
+        etatAntiVeille.textContent = 'Écran maintenu allumé';
+      } else if (antiVeilleRefusee) {
+        etatAntiVeille.textContent = 'Ce téléphone ne permet pas de garder l\'écran allumé (ou le mode économie d\'énergie l\'empêche).';
+      } else {
+        etatAntiVeille.textContent = '';
+      }
+    }
+
+    // De retour sur l'appli : on redemande l'écran allumé si c'est toujours utile.
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') demanderVerrouEcran();
+    });
+
+    caseAntiVeille.checked = antiVeilleSouhaitee();
+    caseAntiVeille.addEventListener('change', function () {
+      try { localStorage.setItem(NOM_STOCKAGE_ANTI_VEILLE, caseAntiVeille.checked ? 'oui' : 'non'); } catch (erreur) {}
+      if (caseAntiVeille.checked) demanderVerrouEcran(); else libererVerrouEcran();
+      afficherEtatAntiVeille();
+    });
 
     // ---------- Découpage des longs fichiers ----------
     var FREQUENCE_DECOUPAGE = 16000;               // Hz : la fréquence utilisée par Whisper
