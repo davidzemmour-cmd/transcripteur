@@ -236,6 +236,9 @@
     <section id="ecran-enregistrer" class="ecran">
       <h2>Enregistrer</h2>
       <p>Appuie sur le bouton, attends qu'il passe au rouge, puis parle. Tu pourras réécouter ton enregistrement.</p>
+      <p class="infos">Garde Transcripteur à l'écran pendant l'enregistrement : si tu éteins l'écran ou passes sur une autre appli, le téléphone peut couper le micro. L'appli te le signale si cela arrive.</p>
+
+      <p id="alerte-micro" class="message erreur" role="alert" hidden></p>
 
       <div class="zone-enregistrement">
         <button type="button" id="bouton-enregistrer" class="bouton-micro">Démarrer</button>
@@ -365,6 +368,11 @@
         <input type="checkbox" id="case-anti-veille" checked>
         <span>Garder l'écran allumé pendant l'enregistrement et la transcription (consomme un peu plus de batterie).</span>
       </label>
+      <label class="ligne-case" for="case-notification-micro">
+        <input type="checkbox" id="case-notification-micro">
+        <span>M'avertir par une notification (avec vibration) si l'écran s'éteint ou si je quitte l'appli pendant un enregistrement.</span>
+      </label>
+      <p id="message-reglages-ecran" class="message" role="status"></p>
 
       <label class="etiquette">Historique</label>
       <label class="ligne-case" for="case-conserver-audio-imports">
@@ -508,8 +516,7 @@
     var DELAI_FIN_ENREGISTREMENT = 700;     // ms enregistrées en plus après l'appui sur Arrêter
     var arretDemandeParUtilisateur = false; // faux si c'est le téléphone qui a coupé l'enregistrement
     var dernierSonRecuA = 0;                // heure du dernier morceau de son reçu
-    var surveillanceMicro = null;           // { debutCoupure, coupuresSecondes } : coupures du micro par le téléphone
-    var DUREE_MIN_COUPURE_SIGNALEE = 1;     // s : en dessous, une coupure n'est pas signalée
+    var passagesMuetsDernierEnregistrement = []; // passages sans son du dernier enregistrement (pour la transcription)
 
     var boutonEnregistrer = document.getElementById('bouton-enregistrer');
     var chronoEnregistrement = document.getElementById('chrono-enregistrement');
@@ -533,6 +540,7 @@
     function mettreAJourChrono() {
       var secondes = (Date.now() - debutEnregistrement) / 1000;
       chronoEnregistrement.textContent = formaterDuree(secondes);
+      afficherAlerteMicro();
     }
 
     // Choisit un format audio que le téléphone sait produire (WebM sur Android, MP4 sur iPhone).
@@ -574,7 +582,8 @@
         enregistreurAudio.addEventListener('error', interrompreEnregistrement);
 
         arretDemandeParUtilisateur = false;
-        surveillerMicro(flux);
+        passagesMuetsDernierEnregistrement = [];
+        demarrerAnalyseMicro(flux);
         enregistreurAudio.start(1000); // un morceau par seconde
         debutEnregistrement = Date.now();
         dernierSonRecuA = debutEnregistrement;
@@ -621,22 +630,266 @@
       }, DELAI_FIN_ENREGISTREMENT);
     }
 
-    // Surveille le micro : le téléphone peut le couper (écran éteint, appel, autre appli qui le prend).
-    function surveillerMicro(flux) {
-      surveillanceMicro = { debutCoupure: null, coupuresSecondes: 0 };
+    // ---------- Passages sans son : le téléphone peut couper le micro ----------
+    // Quand l'écran est éteint (ou l'appli cachée), Android peut donner à l'appli un silence parfait
+    // à la place du micro, sans rien signaler. Un vrai micro capte toujours un léger bruit de fond :
+    // un silence parfait de plus de 2 s veut donc dire « micro coupé ». Le son est mesuré en continu
+    // par un petit programme qui tourne à côté de la page (AudioWorklet), même quand elle est cachée.
+    var DUREE_MIN_PASSAGE_MUET = 2;       // s : en dessous, un silence parfait n'est pas signalé
+    var SEUIL_SILENCE_PARFAIT = 0.00001;  // amplitude sous laquelle le son est considéré comme nul
+    var analyseMicro = null;              // mesures de l'enregistrement en cours
+    var alerteMicro = document.getElementById('alerte-micro');
+
+    var CODE_ANALYSEUR_SILENCE = [
+      'class AnalyseurSilence extends AudioWorkletProcessor {',
+      '  constructor(options) {',
+      '    super();',
+      '    this.seuil = options.processorOptions.seuil;',
+      '    this.enSilence = false;',
+      '    this.debut = 0;',
+      '  }',
+      '  process(entrees) {',
+      '    var canaux = entrees[0] || [];',
+      '    var silence = true;',
+      '    for (var c = 0; c < canaux.length && silence; c++) {',
+      '      var donnees = canaux[c];',
+      '      for (var i = 0; i < donnees.length; i++) {',
+      '        if (donnees[i] > this.seuil || donnees[i] < -this.seuil) { silence = false; break; }',
+      '      }',
+      '    }',
+      '    if (silence && !this.enSilence) {',
+      '      this.enSilence = true;',
+      '      this.debut = currentTime;',
+      '      this.port.postMessage({ type: "debut", t: currentTime });',
+      '    } else if (!silence && this.enSilence) {',
+      '      this.enSilence = false;',
+      '      this.port.postMessage({ type: "fin", debut: this.debut, fin: currentTime });',
+      '    }',
+      '    return true;',
+      '  }',
+      '}',
+      'registerProcessor("analyseur-silence", AnalyseurSilence);'
+    ].join('\n');
+
+    // Temps écoulé depuis le début de l'enregistrement, en secondes (= position dans le fichier audio).
+    function tempsEnregistrement() {
+      return (Date.now() - debutEnregistrement) / 1000;
+    }
+
+    // Lance la mesure du son et la surveillance du micro pour un nouvel enregistrement.
+    function demarrerAnalyseMicro(flux) {
+      var analyse = {
+        passages: [],          // [{ debut, fin }] en secondes d'enregistrement
+        masquages: [],         // périodes où l'appli était cachée (écran éteint, autre appli)
+        nonVerifies: [],       // périodes cachées pendant lesquelles la mesure s'est arrêtée
+        masqueDepuis: null,
+        horlogeAuMasquage: null,
+        debutSilence: null,    // silence parfait en cours
+        debutCoupure: null,    // micro signalé « coupé » par le téléphone
+        contexte: null,
+        ecart: 0,              // temps d'enregistrement - horloge de la mesure
+        active: false
+      };
+      analyseMicro = analyse;
+      alerteMicro.hidden = true;
+
       flux.getAudioTracks().forEach(function (piste) {
         piste.addEventListener('mute', function () {
-          if (surveillanceMicro && surveillanceMicro.debutCoupure === null) surveillanceMicro.debutCoupure = Date.now();
+          if (analyseMicro === analyse && analyse.debutCoupure === null) analyse.debutCoupure = tempsEnregistrement();
         });
-        piste.addEventListener('unmute', terminerCoupureMicro);
+        piste.addEventListener('unmute', function () {
+          if (analyseMicro !== analyse || analyse.debutCoupure === null) return;
+          ajouterPassageMuet(analyse, analyse.debutCoupure, tempsEnregistrement());
+          analyse.debutCoupure = null;
+          afficherAlerteMicro();
+        });
         piste.addEventListener('ended', interrompreEnregistrement); // micro définitivement repris
+      });
+
+      var Contexte = window.AudioContext || window.webkitAudioContext;
+      if (!Contexte || !window.AudioWorkletNode) return;
+      var contexte;
+      try { contexte = new Contexte(); } catch (erreur) { return; }
+      analyse.contexte = contexte;
+      var adresse = URL.createObjectURL(new Blob([CODE_ANALYSEUR_SILENCE], { type: 'application/javascript' }));
+      contexte.audioWorklet.addModule(adresse).then(function () {
+        URL.revokeObjectURL(adresse);
+        if (analyseMicro !== analyse) return;
+        var source = contexte.createMediaStreamSource(flux);
+        var noeud = new AudioWorkletNode(contexte, 'analyseur-silence', {
+          numberOfOutputs: 1,
+          outputChannelCount: [1],
+          processorOptions: { seuil: SEUIL_SILENCE_PARFAIT }
+        });
+        var sansSon = contexte.createGain();
+        sansSon.gain.value = 0; // rien n'est joué dans le haut-parleur
+        source.connect(noeud);
+        noeud.connect(sansSon);
+        sansSon.connect(contexte.destination);
+        noeud.port.onmessage = function (evenement) { recevoirMesureMicro(analyse, evenement.data); };
+        return contexte.resume();
+      }).then(function () {
+        if (analyseMicro !== analyse) return;
+        analyse.ecart = tempsEnregistrement() - contexte.currentTime;
+        analyse.active = true;
+      }).catch(function () {
+        analyse.active = false; // la mesure n'est pas possible : seules les périodes cachées seront signalées
       });
     }
 
-    function terminerCoupureMicro() {
-      if (!surveillanceMicro || surveillanceMicro.debutCoupure === null) return;
-      surveillanceMicro.coupuresSecondes += (Date.now() - surveillanceMicro.debutCoupure) / 1000;
-      surveillanceMicro.debutCoupure = null;
+    function recevoirMesureMicro(analyse, mesure) {
+      if (analyseMicro !== analyse || !analyse.active) return;
+      if (mesure.type === 'debut') {
+        analyse.debutSilence = mesure.t + analyse.ecart;
+      } else if (mesure.type === 'fin') {
+        analyse.debutSilence = null;
+        ajouterPassageMuet(analyse, mesure.debut + analyse.ecart, mesure.fin + analyse.ecart);
+        afficherAlerteMicro();
+      }
+    }
+
+    // Ajoute un passage sans son (s'il dure assez), en fusionnant ceux qui se chevauchent.
+    function ajouterPassageMuet(analyse, debut, fin) {
+      debut = Math.max(0, debut);
+      if (fin - debut < DUREE_MIN_PASSAGE_MUET) return;
+      var liste = analyse.passages.concat([{ debut: debut, fin: fin }]).sort(function (a, b) { return a.debut - b.debut; });
+      var fusion = [];
+      liste.forEach(function (p) {
+        var dernier = fusion[fusion.length - 1];
+        if (dernier && p.debut <= dernier.fin + 0.5) dernier.fin = Math.max(dernier.fin, p.fin);
+        else fusion.push({ debut: p.debut, fin: p.fin });
+      });
+      analyse.passages = fusion;
+    }
+
+    // Cause probable : l'appli était cachée (écran éteint, autre appli) ou non.
+    function avecCauses(analyse, passages) {
+      var masquages = analyse.masquages.slice();
+      if (analyse.masqueDepuis !== null) masquages.push({ debut: analyse.masqueDepuis, fin: Infinity });
+      return passages.map(function (p) {
+        var cache = masquages.some(function (m) { return m.debut < p.fin && m.fin > p.debut; });
+        return {
+          debut: Math.round(p.debut * 10) / 10,
+          fin: Math.round(p.fin * 10) / 10,
+          cause: cache ? 'arriere-plan' : 'micro'
+        };
+      });
+    }
+
+    // Appelée à chaque passage au premier plan ou en arrière-plan pendant un enregistrement.
+    function noterVisibilitePendantEnregistrement() {
+      var analyse = analyseMicro;
+      if (!analyse || !enregistreurAudio) return;
+      var maintenant = tempsEnregistrement();
+      if (document.visibilityState === 'hidden') {
+        if (analyse.masqueDepuis !== null) return;
+        analyse.masqueDepuis = maintenant;
+        analyse.horlogeAuMasquage = analyse.contexte ? analyse.contexte.currentTime : null;
+        montrerNotificationMicro();
+        return;
+      }
+      if (analyse.masqueDepuis === null) return;
+      var masquage = { debut: analyse.masqueDepuis, fin: maintenant };
+      analyse.masquages.push(masquage);
+      analyse.masqueDepuis = null;
+      fermerNotificationMicro();
+      var dureeCachee = masquage.fin - masquage.debut;
+      if (dureeCachee >= DUREE_MIN_PASSAGE_MUET) {
+        var avanceHorloge = (analyse.active && analyse.horlogeAuMasquage !== null)
+          ? analyse.contexte.currentTime - analyse.horlogeAuMasquage : 0;
+        if (avanceHorloge < dureeCachee / 2) {
+          // La mesure était en pause pendant ce temps : on ne sait pas si le micro a continué.
+          analyse.nonVerifies.push(masquage);
+          if (analyse.active) analyse.ecart = maintenant - analyse.contexte.currentTime;
+        }
+      }
+      // Laisse le temps au son de revenir (fin du silence) avant d'afficher l'avertissement.
+      setTimeout(afficherAlerteMicro, 600);
+      afficherAlerteMicro();
+    }
+
+    function formaterDureePassage(secondes) {
+      secondes = Math.round(secondes);
+      if (secondes < 60) return secondes + ' s';
+      return Math.floor(secondes / 60) + ' min ' + String(secondes % 60).padStart(2, '0');
+    }
+
+    function texteCausePassage(cause) {
+      return cause === 'arriere-plan' ? 'écran éteint ou autre appli' : 'micro coupé par le téléphone';
+    }
+
+    // « 15 s à 00:35 (écran éteint ou autre appli), 4 s à 02:10 (…) »
+    function decrirePassagesMuets(passages) {
+      var textes = passages.slice(0, 3).map(function (p) {
+        return formaterDureePassage(p.fin - p.debut) + ' à ' + formaterDuree(p.debut) + ' (' + texteCausePassage(p.cause) + ')';
+      });
+      if (passages.length > 3) textes.push('et ' + (passages.length - 3) + ' autre' + (passages.length > 4 ? 's' : ''));
+      return textes.join(', ');
+    }
+
+    function decrirePeriodesNonVerifiees(periodes) {
+      return periodes.map(function (p) {
+        return formaterDureePassage(p.fin - p.debut) + ' à ' + formaterDuree(p.debut);
+      }).join(', ');
+    }
+
+    // Bandeau rouge sous le chrono, mis à jour pendant l'enregistrement.
+    function afficherAlerteMicro() {
+      var analyse = analyseMicro;
+      if (!analyse || !enregistreurAudio) { alerteMicro.hidden = true; return; }
+      var lignes = [];
+      var maintenant = tempsEnregistrement();
+      if (document.visibilityState === 'visible') {
+        var depuis = analyse.debutSilence !== null ? analyse.debutSilence : analyse.debutCoupure;
+        if (depuis !== null && maintenant - depuis >= DUREE_MIN_PASSAGE_MUET) {
+          lignes.push('⚠ Le micro ne capte plus rien depuis ' + formaterDureePassage(maintenant - depuis) +
+            '. Vérifie qu\'aucune autre appli ne l\'utilise, ou arrête et relance l\'enregistrement.');
+        }
+      }
+      if (analyse.passages.length) {
+        lignes.push('⚠ Le micro n\'a rien capté : ' + decrirePassagesMuets(avecCauses(analyse, analyse.passages)) +
+          '. Ce passage sera marqué dans le texte. Garde l\'appli à l\'écran.');
+      }
+      if (analyse.nonVerifies.length) {
+        lignes.push('⚠ Appli cachée ' + decrirePeriodesNonVerifiees(analyse.nonVerifies) +
+          ' : le micro a pu être coupé pendant ce temps. Réécoute ce passage.');
+      }
+      alerteMicro.textContent = lignes.join(' ');
+      alerteMicro.hidden = !lignes.length;
+    }
+
+    // Fin de l'enregistrement : clôt les mesures et renvoie le bilan.
+    function terminerAnalyseMicro() {
+      var analyse = analyseMicro;
+      analyseMicro = null;
+      alerteMicro.hidden = true;
+      fermerNotificationMicro();
+      if (!analyse) return { passages: [], nonVerifies: [] };
+      var maintenant = tempsEnregistrement();
+      if (analyse.debutSilence !== null) ajouterPassageMuet(analyse, analyse.debutSilence, maintenant);
+      if (analyse.debutCoupure !== null) ajouterPassageMuet(analyse, analyse.debutCoupure, maintenant);
+      var passages = avecCauses(analyse, analyse.passages);
+      if (analyse.masqueDepuis !== null) {
+        analyse.masquages.push({ debut: analyse.masqueDepuis, fin: maintenant });
+        analyse.masqueDepuis = null;
+      }
+      if (analyse.contexte) analyse.contexte.close().catch(function () {});
+      return { passages: passages, nonVerifies: analyse.nonVerifies };
+    }
+
+    // Phrase d'avertissement pour le message de fin (vide si tout s'est bien passé).
+    function decrireBilanMicro(bilan) {
+      var phrases = [];
+      if (bilan.passages.length) {
+        var total = bilan.passages.reduce(function (somme, p) { return somme + p.fin - p.debut; }, 0);
+        phrases.push('⚠ le micro n\'a rien capté pendant ' + formaterDureePassage(total) + ' : ' +
+          decrirePassagesMuets(bilan.passages) + '. Ces passages sont marqués « [… sans son …] » dans le texte.');
+      }
+      if (bilan.nonVerifies.length) {
+        phrases.push('⚠ l\'appli a été cachée ' + decrirePeriodesNonVerifiees(bilan.nonVerifies) +
+          ' : le micro a pu être coupé, réécoute ce passage.');
+      }
+      return phrases.join(' ');
     }
 
     // Le téléphone a arrêté le micro : on termine proprement pour garder ce qui a été enregistré.
@@ -647,6 +900,7 @@
 
     // Au retour sur l'appli (écran rallumé, retour d'une autre appli) : vérifie que le micro tourne toujours.
     document.addEventListener('visibilitychange', function () {
+      noterVisibilitePendantEnregistrement();
       if (document.visibilityState !== 'visible' || !fluxMicro || !enregistreurAudio) return;
       var microCoupe = fluxMicro.getAudioTracks().some(function (piste) { return piste.readyState === 'ended'; });
       if (microCoupe || enregistreurAudio.state === 'inactive') interrompreEnregistrement();
@@ -659,9 +913,9 @@
       arreterTranscriptionDirecte();
       relacherAntiVeille('enregistrement');
       var interrompu = !arretDemandeParUtilisateur;
-      terminerCoupureMicro();
-      var coupuresSecondes = surveillanceMicro ? surveillanceMicro.coupuresSecondes : 0;
-      surveillanceMicro = null;
+      var bilanMicro = terminerAnalyseMicro();
+      passagesMuetsDernierEnregistrement = bilanMicro.passages;
+      var avertissementMicro = decrireBilanMicro(bilanMicro);
       // Si le téléphone a coupé, la durée s'arrête au dernier son reçu.
       var dureeSecondes = ((interrompu ? Math.max(dernierSonRecuA, debutEnregistrement) : Date.now()) - debutEnregistrement) / 1000;
       infosDernierEnregistrement = { date: new Date(), dureeSecondes: dureeSecondes, nomFichierAudio: '' };
@@ -693,10 +947,10 @@
       zoneReecoute.hidden = false;
       if (interrompu) {
         afficherMessageEnregistrement('⚠ Enregistrement interrompu par le téléphone (écran éteint, appel ou micro pris par une autre appli). ' +
-          'Les ' + formaterDuree(dureeSecondes) + ' enregistrées avant sont gardées dans l\'historique et transcrites.', 'erreur');
-      } else if (coupuresSecondes >= DUREE_MIN_COUPURE_SIGNALEE) {
-        afficherMessageEnregistrement('Enregistrement terminé, mais ⚠ le téléphone a coupé le micro pendant environ ' +
-          Math.round(coupuresSecondes) + ' s (écran éteint ?) : ce passage est silencieux.', 'erreur');
+          'Les ' + formaterDuree(dureeSecondes) + ' enregistrées avant sont gardées dans l\'historique et transcrites.' +
+          (avertissementMicro ? ' ' + avertissementMicro : ''), 'erreur');
+      } else if (avertissementMicro) {
+        afficherMessageEnregistrement('Enregistrement terminé, mais ' + avertissementMicro, 'erreur');
       } else {
         afficherMessageEnregistrement('Enregistrement terminé. Tu peux le réécouter.', 'succes');
       }
@@ -708,7 +962,8 @@
         nomFichierAudio: '',
         dureeSecondes: dureeSecondes,
         texte: '',
-        statut: 'a-transcrire'
+        statut: 'a-transcrire',
+        passagesMuets: passagesMuetsDernierEnregistrement
       }, audioEnregistre).catch(function () {
         afficherMessageEnregistrement('Enregistrement terminé, mais impossible de le garder dans l\'historique (espace plein ?).', 'erreur');
         return null;
@@ -762,7 +1017,9 @@
 
     // Envoie un fichier audio à Groq et renvoie (via une promesse) le texte transcrit.
     // Réutilisable pour les enregistrements et pour les fichiers importés.
-    function transcrireAvecWhisper(fichierAudio, nomFichier, contexte) {
+    // filtrage (facultatif) : { passagesMuets, decalage } pour retirer ce que Whisper invente sur les
+    // passages sans son et y mettre un repère ; decalage = position du morceau dans l'enregistrement (s).
+    function transcrireAvecWhisper(fichierAudio, nomFichier, contexte, filtrage) {
       var cle = lireCleGroq();
       if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé API Groq dans Réglages.'));
       if (fichierAudio.size > TAILLE_MAX_FICHIER_GROQ) {
@@ -775,7 +1032,7 @@
       formulaire.append('file', fichierAudio, nomFichier);
       formulaire.append('model', MODELE_WHISPER);
       formulaire.append('language', LANGUE_TRANSCRIPTION);
-      formulaire.append('response_format', 'json');
+      formulaire.append('response_format', 'verbose_json'); // le texte phrase par phrase, avec les horaires
       formulaire.append('temperature', '0');
       if (contexte) formulaire.append('prompt', contexte); // fin du morceau précédent, pour la continuité
 
@@ -790,7 +1047,7 @@
           var donnees = null;
           try { donnees = JSON.parse(corps); } catch (e) {}
           if (reponse.ok) {
-            return (donnees && typeof donnees.text === 'string') ? donnees.text.trim() : '';
+            return nettoyerTranscription(donnees, filtrage ? filtrage.passagesMuets : [], filtrage ? filtrage.decalage : 0);
           }
           var detail = donnees && donnees.error && donnees.error.message ? donnees.error.message : '';
           if (reponse.status === 401 || reponse.status === 403) {
@@ -832,7 +1089,7 @@
       transcrireAudio(audioEnregistre, nomFichier, function (message, textePartiel) {
         afficherMessageTranscription(message, '');
         texteTranscription.textContent = textePartiel;
-      }).then(function (texte) {
+      }, passagesMuetsDernierEnregistrement).then(function (texte) {
         transcriptionEnCours = false;
         if (!texte) {
           afficherMessageTranscription('Aucune parole détectée dans l\'enregistrement.', 'erreur');
@@ -860,14 +1117,95 @@
     // Son de moins de 25 Mo : envoi direct. Vidéo (quelle que soit sa taille) ou son de plus de 25 Mo :
     // découpage en morceaux (voir plus bas) ; pour une vidéo, seul le son est extrait et envoyé.
     // suivi(message, textePartiel) est appelée pour afficher la progression.
-    function transcrireAudio(fichierAudio, nomFichier, suivi) {
+    // passagesMuets (facultatif) : passages sans son repérés pendant l'enregistrement.
+    function transcrireAudio(fichierAudio, nomFichier, suivi, passagesMuets) {
       activerAntiVeille('transcription'); // écran allumé : le téléphone ne met pas l'appli en pause
       var travail = (fichierAudio.size <= TAILLE_MAX_FICHIER_GROQ && !estVideo(fichierAudio))
-        ? transcrireAvecWhisper(fichierAudio, nomFichier)
-        : transcrireParMorceaux(fichierAudio, nomFichier, suivi || function () {});
+        ? transcrireAvecWhisper(fichierAudio, nomFichier, '', { passagesMuets: passagesMuets || [], decalage: 0 })
+        : transcrireParMorceaux(fichierAudio, nomFichier, suivi || function () {}, passagesMuets || []);
       var finir = function () { relacherAntiVeille('transcription'); };
       travail.then(finir, finir);
       return travail;
+    }
+
+    // ---------- Phrases inventées par Whisper sur le silence ----------
+    // Sur un passage sans parole, Whisper « complète » souvent avec des phrases vues dans ses données
+    // d'apprentissage (génériques de sous-titres). Les premières n'apparaissent jamais dans une vraie
+    // réunion : elles sont toujours retirées. Les secondes peuvent être dites pour de vrai : elles ne
+    // sont retirées que si Whisper lui-même doute qu'il y ait de la parole.
+    var PHRASES_INVENTEES = [
+      'sous titrage societe radio canada', 'sous titrage st 501', 'sous titrage st501',
+      'sous titres realises par', 'sous titres realises para', 'sous titrage realise par',
+      'sous titres par la communaute', 'communaute d amara', 'amara org', 'subtitles by the amara',
+      'sous titrage fr', 'sous titres fr', 'sous titrage mfp', 'merci d avoir regarde cette video'
+    ];
+    var PHRASES_AMBIGUES = [
+      'merci', 'merci beaucoup', 'merci a vous', 'merci a tous', 'merci d avoir regarde',
+      'abonnez vous', 'n oubliez pas de vous abonner', 'sous titrage', 'sous titres',
+      'thank you', 'thank you for watching', 'thanks for watching', 'bye', 'au revoir', 'a bientot'
+    ];
+    var DOUTE_PAROLE_AMBIGUE = 0.4;     // probabilité « pas de parole » au-delà de laquelle une phrase ambiguë est retirée
+    var DOUTE_PAROLE_FORT = 0.6;        // avec une faible confiance, n'importe quelle phrase est retirée
+    var CONFIANCE_FAIBLE = -1;
+
+    // Minuscules, sans accents ni ponctuation : « Sous-titrage Société Radio-Canada » -> « sous titrage societe radio canada ».
+    function normaliserPhrase(texte) {
+      return (texte || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '')
+        .replace(/[^a-z0-9]+/g, ' ').trim();
+    }
+
+    function estPhraseInventee(texte, doutePasDeParole) {
+      var phrase = normaliserPhrase(texte);
+      if (!phrase) return true; // que de la ponctuation (« ... »)
+      if (PHRASES_INVENTEES.some(function (p) { return phrase.indexOf(p) !== -1; })) return true;
+      return PHRASES_AMBIGUES.indexOf(phrase) !== -1 && typeof doutePasDeParole === 'number' &&
+        doutePasDeParole >= DOUTE_PAROLE_AMBIGUE;
+    }
+
+    // Durée (s) pendant laquelle [debut, fin] tombe dans un passage sans son.
+    function dureeDansPassagesMuets(passages, debut, fin) {
+      return passages.reduce(function (total, p) {
+        return total + Math.max(0, Math.min(fin, p.fin) - Math.max(debut, p.debut));
+      }, 0);
+    }
+
+    function texteRepereSansSon(passage) {
+      return '[… ' + formaterDureePassage(passage.fin - passage.debut) + ' sans son : ' + texteCausePassage(passage.cause) + ' …]';
+    }
+
+    function retirerReperesSansSon(texte) {
+      return texte.replace(/\[… [^\]]* sans son : [^\]]* …\]/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+
+    // Reconstruit le texte à partir des phrases de Whisper, sans les phrases inventées,
+    // avec un repère à l'endroit de chaque passage sans son.
+    // decalage : position (s) du morceau dans l'enregistrement complet.
+    function nettoyerTranscription(donnees, passagesMuets, decalage) {
+      var passages = passagesMuets || [];
+      var segments = donnees && Array.isArray(donnees.segments) ? donnees.segments : null;
+      if (!segments) {
+        var texteSeul = donnees && typeof donnees.text === 'string' ? donnees.text.trim() : '';
+        return estPhraseInventee(texteSeul) ? '' : texteSeul;
+      }
+      var dureeMorceau = typeof donnees.duration === 'number' ? donnees.duration : Infinity;
+      var elements = [];
+      segments.forEach(function (segment) {
+        var texte = (segment.text || '').trim();
+        var debut = decalage + (segment.start || 0);
+        var fin = decalage + (typeof segment.end === 'number' ? segment.end : (segment.start || 0));
+        var doute = segment.no_speech_prob;
+        if (estPhraseInventee(texte, doute)) return;
+        if (dureeDansPassagesMuets(passages, debut, fin) > 0.5 * Math.max(fin - debut, 0.01)) return;
+        if (doute > DOUTE_PAROLE_FORT && segment.avg_logprob < CONFIANCE_FAIBLE) return;
+        elements.push({ temps: debut, texte: texte });
+      });
+      passages.forEach(function (passage) {
+        if (passage.debut >= decalage && passage.debut < decalage + dureeMorceau) {
+          elements.push({ temps: passage.debut, texte: texteRepereSansSon(passage) });
+        }
+      });
+      elements.sort(function (a, b) { return a.temps - b.temps; });
+      return elements.map(function (e) { return e.texte; }).join(' ').trim();
     }
 
     // ---------- Anti-veille : garder l'écran allumé (Wake Lock) ----------
@@ -958,6 +1296,71 @@
       try { localStorage.setItem(NOM_STOCKAGE_ANTI_VEILLE, caseAntiVeille.checked ? 'oui' : 'non'); } catch (erreur) {}
       if (caseAntiVeille.checked) demanderVerrouEcran(); else libererVerrouEcran();
       afficherEtatAntiVeille();
+    });
+
+    // ---------- Notification quand l'appli quitte l'écran pendant un enregistrement ----------
+    // Une page cachée ne peut rien afficher : seule une notification (avec vibration) peut prévenir
+    // au moment où l'écran s'éteint. Elle est facultative (réglage décoché par défaut).
+    var NOM_STOCKAGE_NOTIFICATION_MICRO = 'transcripteur_notification_micro';
+    var ETIQUETTE_NOTIFICATION_MICRO = 'transcripteur-micro';
+    var caseNotificationMicro = document.getElementById('case-notification-micro');
+    var messageReglagesEcran = document.getElementById('message-reglages-ecran');
+
+    function notificationsPossibles() {
+      return 'Notification' in window && 'serviceWorker' in navigator;
+    }
+
+    function notificationMicroSouhaitee() {
+      var souhaitee = false;
+      try { souhaitee = localStorage.getItem(NOM_STOCKAGE_NOTIFICATION_MICRO) === 'oui'; } catch (erreur) {}
+      return souhaitee && notificationsPossibles() && Notification.permission === 'granted';
+    }
+
+    function montrerNotificationMicro() {
+      if (!notificationMicroSouhaitee()) return;
+      navigator.serviceWorker.ready.then(function (inscription) {
+        return inscription.showNotification('Enregistrement en cours', {
+          body: 'Reviens sur Transcripteur : tant que l\'appli n\'est pas à l\'écran, le téléphone peut couper le micro.',
+          tag: ETIQUETTE_NOTIFICATION_MICRO,
+          renotify: true,
+          requireInteraction: true,
+          vibrate: [300, 150, 300],
+          icon: 'icones/icone-192.png'
+        });
+      }).catch(function () {});
+    }
+
+    function fermerNotificationMicro() {
+      if (!notificationsPossibles() || Notification.permission !== 'granted') return;
+      navigator.serviceWorker.ready.then(function (inscription) {
+        return inscription.getNotifications({ tag: ETIQUETTE_NOTIFICATION_MICRO });
+      }).then(function (notifications) {
+        notifications.forEach(function (n) { n.close(); });
+      }).catch(function () {});
+    }
+
+    caseNotificationMicro.checked = notificationMicroSouhaitee();
+    caseNotificationMicro.addEventListener('change', function () {
+      afficherMessageDans(messageReglagesEcran, '', '');
+      var enregistrer = function (oui) {
+        try { localStorage.setItem(NOM_STOCKAGE_NOTIFICATION_MICRO, oui ? 'oui' : 'non'); } catch (erreur) {}
+      };
+      if (!caseNotificationMicro.checked) { enregistrer(false); return; }
+      if (!notificationsPossibles()) {
+        caseNotificationMicro.checked = false;
+        afficherMessageDans(messageReglagesEcran, 'Ce navigateur ne permet pas les notifications.', 'erreur');
+        return;
+      }
+      Notification.requestPermission().then(function (permission) {
+        if (permission === 'granted') {
+          enregistrer(true);
+          afficherMessageDans(messageReglagesEcran, 'Notification activée.', 'succes');
+        } else {
+          enregistrer(false);
+          caseNotificationMicro.checked = false;
+          afficherMessageDans(messageReglagesEcran, 'Notifications refusées. Autorise-les pour Transcripteur dans les réglages du téléphone, puis recoche la case.', 'erreur');
+        }
+      });
     });
 
     // ---------- Découpage des longs fichiers ----------
@@ -1111,7 +1514,8 @@
             var morceau = morceaux[index];
             return Promise.resolve({
               audio: encoderWav(echantillons.subarray(morceau.debut, morceau.fin), FREQUENCE_DECOUPAGE),
-              nom: 'morceau-' + (index + 1) + '.wav'
+              nom: 'morceau-' + (index + 1) + '.wav',
+              debutSecondes: morceau.debut / FREQUENCE_DECOUPAGE
             });
           }
         };
@@ -1125,7 +1529,7 @@
         morceaux: [{}],
         dureeTotale: null,
         textes: [],
-        fabriquerMorceau: function () { return Promise.resolve({ audio: fichier, nom: nomFichier }); }
+        fabriquerMorceau: function () { return Promise.resolve({ audio: fichier, nom: nomFichier, debutSecondes: 0 }); }
       });
     }
 
@@ -1143,7 +1547,7 @@
 
     // Transcrit un long fichier morceau par morceau, un seul à la fois.
     // Si le même fichier a déjà été commencé, reprend au premier morceau non transcrit.
-    function transcrireParMorceaux(fichierAudio, nomFichier, suivi) {
+    function transcrireParMorceaux(fichierAudio, nomFichier, suivi, passagesMuets) {
       var preparation;
       if (travailDecoupe && travailDecoupe.fichier === fichierAudio) {
         preparation = Promise.resolve();
@@ -1170,10 +1574,12 @@
           if (travailDecoupe.textes[index] !== undefined) return traiterMorceau(index + 1);
 
           suivi(estimation + '. Morceau ' + (index + 1) + ' sur ' + morceaux.length + '…', textePartielDecoupe());
-          var contexte = textePartielDecoupe().slice(-LONGUEUR_CONTEXTE_CARACTERES);
+          // Les repères « [… sans son …] » ne sont pas envoyés à Whisper comme contexte.
+          var contexte = retirerReperesSansSon(textePartielDecoupe()).slice(-LONGUEUR_CONTEXTE_CARACTERES);
 
           return travailDecoupe.fabriquerMorceau(index).then(function (morceau) {
-            return transcrireAvecWhisper(morceau.audio, morceau.nom, contexte);
+            return transcrireAvecWhisper(morceau.audio, morceau.nom, contexte,
+              { passagesMuets: passagesMuets || [], decalage: morceau.debutSecondes || 0 });
           }).then(function (texte) {
             travailDecoupe.textes[index] = texte;
             return traiterMorceau(index + 1);
@@ -1617,7 +2023,13 @@
             fabriquerMorceau: function (index) {
               var morceau = morceaux[index];
               return lireTramesMp4(fichier, piste, morceau.debut, morceau.fin).then(function (donnees) {
-                return { audio: creerM4a(piste, morceau.debut, morceau.fin, donnees), nom: 'morceau-' + (index + 1) + '.m4a' };
+                var dureeAvant = 0;
+                for (var t = 0; t < morceau.debut; t++) dureeAvant += piste.durees[t];
+                return {
+                  audio: creerM4a(piste, morceau.debut, morceau.fin, donnees),
+                  nom: 'morceau-' + (index + 1) + '.m4a',
+                  debutSecondes: dureeAvant / piste.echelle
+                };
               });
             }
           };
@@ -2279,6 +2691,9 @@
         var infos = [entree.source === 'import' ? 'Import du ' + formaterDateHeure(entree.date) : 'Enregistrement au micro'];
         infos.push('Durée : ' + formaterDureeComplete(entree.dureeSecondes));
         if (entree.aAudio) infos.push('Audio : ' + formaterOctets(entree.tailleAudio));
+        if (entree.passagesMuets && entree.passagesMuets.length) {
+          infos.push('⚠ Micro coupé : ' + decrirePassagesMuets(entree.passagesMuets));
+        }
         sousTitreDetail.textContent = infos.join(' · ');
         texteDetail.textContent = entree.texte || '';
         if (!memeEntree) afficherMessageDans(messageDetail, '', '');
@@ -2351,7 +2766,7 @@
       transcrireAudio(audio, nomFichier, function (message, textePartiel) {
         afficherMessageDans(messageDetail, message, '');
         texteDetail.textContent = textePartiel;
-      }).then(function (texte) {
+      }, entree.passagesMuets || []).then(function (texte) {
         transcriptionHistoriqueEnCours = false;
         boutonTranscrireHistorique.disabled = false;
         boutonTranscrireHistorique.textContent = 'Transcrire';
