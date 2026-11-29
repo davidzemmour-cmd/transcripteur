@@ -136,6 +136,15 @@
     .actions-transcription { display: flex; gap: 8px; margin-top: 12px; }
     .actions-transcription .bouton-secondaire { flex: 1; min-width: 0; margin-top: 0; padding: 10px 4px; font-size: 14px; }
     .texte-transcription:empty + .actions-transcription { display: none; }
+    .actions-transcription { flex-wrap: wrap; }
+    .actions-transcription [data-action="resumer"] { flex-basis: 100%; }
+    /* Cadre Résumé, sous la transcription */
+    .zone-resume { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--couleur-bordure); }
+    .zone-resume .infos { margin: 4px 0 0; }
+    .etiquette-resume {
+      font-size: 12px; font-weight: 600; padding: 2px 6px;
+      background: #e8f1fb; color: #1d4f86; border: 1px solid #b5cfee;
+    }
     .bouton-fichier { display: block; text-align: center; margin-top: 24px; }
     .bouton-pleine-largeur { width: 100%; margin-top: 12px; }
 
@@ -289,8 +298,21 @@
           <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
           <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
           <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+          <button type="button" class="bouton-secondaire" data-action="resumer">📝 Résumer</button>
         </div>
         <button type="button" id="bouton-relancer-transcription" class="bouton-secondaire" hidden>Relancer la transcription</button>
+        <div id="zone-resume" class="zone-resume" hidden>
+          <div class="titre-zone">Résumé</div>
+          <p id="infos-resume" class="infos"></p>
+          <p id="message-resume" class="message" role="status"></p>
+          <div id="texte-resume" class="texte-transcription"></div>
+          <div id="actions-resume" class="actions-transcription">
+            <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
+            <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
+            <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+          </div>
+          <button type="button" id="bouton-refaire-resume" class="bouton-secondaire" hidden>Refaire le résumé</button>
+        </div>
       </div>
     </section>
 
@@ -317,8 +339,21 @@
           <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
           <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
           <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+          <button type="button" class="bouton-secondaire" data-action="resumer">📝 Résumer</button>
         </div>
         <button type="button" id="bouton-relancer-transcription-import" class="bouton-secondaire" hidden>Relancer la transcription</button>
+        <div id="zone-resume-import" class="zone-resume" hidden>
+          <div class="titre-zone">Résumé</div>
+          <p id="infos-resume-import" class="infos"></p>
+          <p id="message-resume-import" class="message" role="status"></p>
+          <div id="texte-resume-import" class="texte-transcription"></div>
+          <div id="actions-resume-import" class="actions-transcription">
+            <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
+            <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
+            <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+          </div>
+          <button type="button" id="bouton-refaire-resume-import" class="bouton-secondaire" hidden>Refaire le résumé</button>
+        </div>
       </div>
     </section>
 
@@ -356,8 +391,21 @@
             <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
             <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
             <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+            <button type="button" class="bouton-secondaire" data-action="resumer">📝 Résumer</button>
           </div>
           <button type="button" id="bouton-transcrire-historique" class="bouton-principal bouton-pleine-largeur" hidden>Transcrire</button>
+          <div id="zone-resume-historique" class="zone-resume" hidden>
+            <div class="titre-zone">Résumé</div>
+            <p id="infos-resume-historique" class="infos"></p>
+            <p id="message-resume-historique" class="message" role="status"></p>
+            <div id="texte-resume-historique" class="texte-transcription"></div>
+            <div id="actions-resume-historique" class="actions-transcription">
+              <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
+              <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
+              <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+            </div>
+            <button type="button" id="bouton-refaire-resume-historique" class="bouton-secondaire" hidden>Refaire le résumé</button>
+          </div>
         </div>
 
         <div class="groupe-boutons">
@@ -1530,6 +1578,7 @@
       transcriptionEnCours = true;
       zoneTranscription.hidden = false;
       texteTranscription.textContent = '';
+      cadreResumeEnregistrement.vider();
       boutonRelancerTranscription.hidden = true;
       afficherMessageTranscription('Transcription en cours…', '');
 
@@ -1548,7 +1597,7 @@
         texteTranscription.textContent = texte;
         if (promesseEntreeEnregistrement) {
           promesseEntreeEnregistrement.then(function (id) {
-            if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit' });
+            if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null });
           }).catch(function () {});
         }
       }).catch(function (erreur) {
@@ -2624,6 +2673,7 @@
       boutonTranscrireImport.disabled = true;
       zoneTranscriptionImport.hidden = false;
       texteTranscriptionImport.textContent = '';
+      cadreResumeImport.vider();
       boutonRelancerTranscriptionImport.hidden = true;
       afficherMessageDans(messageTranscriptionImport, 'Transcription en cours…', '');
 
@@ -2656,7 +2706,7 @@
       var fichier = fichierImporte;
       if (entreeImport && entreeImport.fichier === fichier) {
         entreeImport.promesse.then(function (id) {
-          if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit' });
+          if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null });
         }).catch(function () {});
         return;
       }
@@ -2691,28 +2741,31 @@
     }
 
     // Nom du fichier .txt : date et heure pour un enregistrement, nom du fichier audio pour un import.
-    function nomFichierTranscription(source) {
+    // prefixe : 'transcription' (par défaut) ou 'resume'.
+    function nomFichierTranscription(source, prefixe) {
+      prefixe = prefixe || 'transcription';
       if (source && source.nomFichierAudio) {
         var base = source.nomFichierAudio.replace(/\.[^.]+$/, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'audio';
-        return 'transcription-' + base + '.txt';
+        return prefixe + '-' + base + '.txt';
       }
       var d = (source && source.date) || new Date();
-      return 'transcription-' + d.getFullYear() + '-' + deuxChiffres(d.getMonth() + 1) + '-' + deuxChiffres(d.getDate()) +
+      return prefixe + '-' + d.getFullYear() + '-' + deuxChiffres(d.getMonth() + 1) + '-' + deuxChiffres(d.getDate()) +
         '-' + deuxChiffres(d.getHours()) + 'h' + deuxChiffres(d.getMinutes()) + '.txt';
     }
 
     // Ligne d'informations placée en tête des fichiers .txt.
-    function enTeteTranscription(source) {
+    // intitule : 'Transcription' (par défaut) ou 'Résumé de la transcription'.
+    function enTeteTranscription(source, intitule) {
       var d = (source && source.date) || new Date();
-      var ligne = 'Transcription du ' + deuxChiffres(d.getDate()) + '/' + deuxChiffres(d.getMonth() + 1) + '/' + d.getFullYear() +
+      var ligne = (intitule || 'Transcription') + ' du ' + deuxChiffres(d.getDate()) + '/' + deuxChiffres(d.getMonth() + 1) + '/' + d.getFullYear() +
         ' à ' + deuxChiffres(d.getHours()) + ':' + deuxChiffres(d.getMinutes()) +
         ' · Durée : ' + formaterDureeComplete(source ? source.dureeSecondes : null);
       if (source && source.nomFichierAudio) ligne += ' · Fichier : ' + source.nomFichierAudio;
       return ligne;
     }
 
-    function contenuFichierTxt(texte, source) {
-      return enTeteTranscription(source) + '\r\n\r\n' + texte + '\r\n';
+    function contenuFichierTxt(texte, source, intitule) {
+      return enTeteTranscription(source, intitule) + '\r\n\r\n' + texte.replace(/\r?\n/g, '\r\n') + '\r\n';
     }
 
     // Affiche brièvement une confirmation sur le bouton.
@@ -2753,14 +2806,15 @@
     }
 
     // Texte court : partagé tel quel. Texte long : partagé en fichier .txt (si le téléphone le permet).
-    function partagerTexte(texte, nomFichier, source) {
+    function partagerTexte(texte, nomFichier, source, intitule) {
       if (!navigator.share) return Promise.resolve();
-      var donnees = { title: 'Transcription', text: texte };
+      var titre = intitule || 'Transcription';
+      var donnees = { title: titre, text: texte };
       if (texte.length > SEUIL_PARTAGE_FICHIER_CARACTERES && window.File) {
         try {
-          var fichier = new File([contenuFichierTxt(texte, source)], nomFichier, { type: 'text/plain' });
+          var fichier = new File([contenuFichierTxt(texte, source, intitule)], nomFichier, { type: 'text/plain' });
           if (navigator.canShare && navigator.canShare({ files: [fichier] })) {
-            donnees = { title: 'Transcription', files: [fichier] };
+            donnees = { title: titre, files: [fichier] };
           }
         } catch (erreur) {}
       }
@@ -2780,12 +2834,15 @@
       setTimeout(function () { URL.revokeObjectURL(lien.href); }, 10000);
     }
 
-    function telechargerTexte(texte, nomFichier, source) {
-      telechargerContenu(contenuFichierTxt(texte, source), nomFichier);
+    function telechargerTexte(texte, nomFichier, source, intitule) {
+      telechargerContenu(contenuFichierTxt(texte, source, intitule), nomFichier);
     }
 
     // Relie une barre de boutons à la zone de texte et aux informations de sa transcription.
-    function brancherActionsTranscription(idBarre, elementTexte, lireSource) {
+    // genre : 'resume' pour la barre du cadre Résumé (nom et en-tête du fichier adaptés).
+    function brancherActionsTranscription(idBarre, elementTexte, lireSource, genre) {
+      var prefixe = genre === 'resume' ? 'resume' : 'transcription';
+      var intitule = genre === 'resume' ? 'Résumé de la transcription' : 'Transcription';
       var barre = document.getElementById(idBarre);
       var boutonPartager = barre.querySelector('[data-action="partager"]');
       if (!navigator.share) boutonPartager.hidden = true;
@@ -2795,10 +2852,10 @@
         var texte = elementTexte.textContent.trim();
         if (!texte) return;
         var source = lireSource();
-        var nomFichier = nomFichierTranscription(source);
+        var nomFichier = nomFichierTranscription(source, prefixe);
         if (bouton.dataset.action === 'copier') copierTexte(texte, bouton);
-        if (bouton.dataset.action === 'partager') partagerTexte(texte, nomFichier, source);
-        if (bouton.dataset.action === 'telecharger') telechargerTexte(texte, nomFichier, source);
+        if (bouton.dataset.action === 'partager') partagerTexte(texte, nomFichier, source, intitule);
+        if (bouton.dataset.action === 'telecharger') telechargerTexte(texte, nomFichier, source, intitule);
       });
     }
 
@@ -2807,6 +2864,262 @@
 
     brancherActionsTranscription('actions-transcription-historique', document.getElementById('texte-transcription-historique'),
       function () { return entreeDetail ? sourceDepuisEntree(entreeDetail) : null; });
+
+    // ---------- Résumé d'un texte court (modèle de langage de Groq) ----------
+    // Seul le texte de la transcription est envoyé, avec la même clé que pour Whisper.
+    // Le résumé est rangé dans la même entrée de l'historique ({ texte, date, modele }).
+    var URL_API_CHAT = 'https://api.groq.com/openai/v1/chat/completions';
+    var MODELE_RESUME = 'openai/gpt-oss-120b';
+    var MODELE_RESUME_SECOURS = 'openai/gpt-oss-20b';   // si le premier est indisponible ou à court de quota
+    var LONGUEUR_MAX_RESUME_SIMPLE = 15000;  // caractères : consignes + texte + réponse tiennent sous 8000 jetons/min
+    var CARACTERES_PAR_MINUTE_PAROLE = 900;  // pour estimer la durée d'un texte dont on ne connaît pas la durée
+    var JETONS_MAX_REPONSE_RESUME = 2000;    // réflexion (courte) + résumé de 300 mots au plus
+
+    var CONSIGNES_RESUME = [
+      'Tu résumes, en français, la transcription automatique d\'un enregistrement (souvent une réunion).',
+      '',
+      'Règles :',
+      '1. Sois fidèle : n\'invente rien, n\'interprète pas, n\'ajoute aucune information absente du texte.',
+      '2. Garde exactement comme ils ont été dits les chiffres, les dates, les noms et les décisions.',
+      '3. La transcription n\'indique pas qui parle. N\'attribue un propos, une décision ou une action à une personne que si son nom est dit explicitement dans le texte ; sinon, écris « responsable non précisé ». Ne devine jamais qui a dit quoi.',
+      '4. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
+      '5. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
+      '6. Longueur : environ 10 % du texte, 300 mots au maximum.',
+      '7. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».',
+      '',
+      'Structure :',
+      '- d\'abord 2 ou 3 phrases de vue d\'ensemble ;',
+      '- puis une ligne « Points clés : » suivie des points clés en liste ;',
+      '- puis, seulement s\'il y en a, une ligne « Décisions et actions : » suivie de la liste ; pour chaque action, indique qui en est responsable (ou « responsable non précisé ») et l\'échéance si elle est dite.'
+    ].join('\n');
+
+    function nomCourtModele(modele) { return (modele || '').replace(/^openai\//, ''); }
+
+    // Durée estimée d'un texte, pour le message « trop long ».
+    function dureeEstimeeTexte(texte, source) {
+      var estimation = texte.length / CARACTERES_PAR_MINUTE_PAROLE * 60;
+      return Math.max(estimation, (source && source.dureeSecondes) || 0);
+    }
+
+    // Ligne ajoutée par l'appli (pas par le modèle) quand des passages n'ont pas été enregistrés.
+    function ligneAlerteResume(passagesMuets) {
+      if (!passagesMuets || !passagesMuets.length) return '';
+      var detail;
+      if (passagesMuets.length === 1) {
+        var p = passagesMuets[0];
+        detail = formaterDureePassage(p.fin - p.debut) + ' sans son à ' + formaterDuree(p.debut) + ' (' + texteCausePassage(p.cause) + ')';
+      } else {
+        var total = passagesMuets.reduce(function (somme, q) { return somme + (q.fin - q.debut); }, 0);
+        detail = formaterDureePassage(total) + ' sans son en tout : ' + decrirePassagesMuets(passagesMuets);
+      }
+      return '⚠ Enregistrement incomplet : ' + detail + '. Ce qui a été dit pendant ces passages manque au résumé.';
+    }
+
+    // Retire le Markdown éventuel (le modèle en met parfois malgré la consigne).
+    function nettoyerTexteResume(texte) {
+      return texte.replace(/\*\*([^*]+)\*\*/g, '$1').replace(/^#{1,6}\s*/gm, '').replace(/^\s*[*•]\s+/gm, '- ')
+        .replace(/\n{3,}/g, '\n\n').trim();
+    }
+
+    // Un appel au modèle. Rejette avec .modeleIndisponible si on peut essayer le modèle de secours.
+    function appelerModeleResume(modele, texte, cle) {
+      return fetch(URL_API_CHAT, {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + cle, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: modele,
+          messages: [
+            { role: 'system', content: CONSIGNES_RESUME },
+            { role: 'user', content: 'Transcription à résumer :\n\n' + texte }
+          ],
+          reasoning_effort: 'low',
+          temperature: 0.2,
+          max_completion_tokens: JETONS_MAX_REPONSE_RESUME
+        })
+      }).catch(function () {
+        throw erreurTranscription('Pas de connexion, ou Groq injoignable.');
+      }).then(function (reponse) {
+        return reponse.text().then(function (corps) {
+          var donnees = null;
+          try { donnees = JSON.parse(corps); } catch (e) {}
+          if (reponse.ok) {
+            var choix = donnees && donnees.choices && donnees.choices[0];
+            var contenu = choix && choix.message && typeof choix.message.content === 'string' ? nettoyerTexteResume(choix.message.content) : '';
+            if (!contenu) throw erreurTranscription('Le modèle n\'a pas rendu de résumé. Réessaie avec « Refaire le résumé ».');
+            return { texte: contenu, modele: modele };
+          }
+          var detail = donnees && donnees.error && donnees.error.message ? donnees.error.message : '';
+          if (reponse.status === 401 || reponse.status === 403) {
+            throw erreurTranscription('Clé refusée par Groq. Vérifie-la dans Réglages.');
+          }
+          var erreur;
+          if (reponse.status === 429) {
+            var attenteSecondes = lireDelaiAttenteQuota(reponse.headers.get('retry-after'), detail);
+            erreur = erreurTranscription('Quota Groq atteint pour le résumé.' + (attenteSecondes !== null
+              ? ' Réessaie dans ' + formaterAttente(attenteSecondes) + '.'
+              : (detail ? ' ' + detail : ' Réessaie plus tard.')));
+            erreur.modeleIndisponible = true;
+            throw erreur;
+          }
+          erreur = erreurTranscription('Erreur Groq pendant le résumé (code ' + reponse.status + ')' + (detail ? ' : ' + detail : '.'));
+          // Modèle retiré, inconnu ou surchargé : le modèle de secours peut répondre.
+          erreur.modeleIndisponible = reponse.status === 404 || reponse.status >= 500 ||
+            (reponse.status === 400 && /model/i.test(detail));
+          throw erreur;
+        });
+      });
+    }
+
+    // Renvoie { texte, modele, secours } ; essaie le modèle de secours si le premier est indisponible.
+    function demanderResume(texte) {
+      var cle = lireCleGroq();
+      if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé API Groq dans Réglages.'));
+      if (!navigator.onLine) return Promise.reject(erreurTranscription('Pas de connexion internet.'));
+      return appelerModeleResume(MODELE_RESUME, texte, cle).then(function (resultat) {
+        resultat.secours = false;
+        return resultat;
+      }, function (erreur) {
+        if (!erreur.modeleIndisponible) throw erreur;
+        return appelerModeleResume(MODELE_RESUME_SECOURS, texte, cle).then(function (resultat) {
+          resultat.secours = true;
+          return resultat;
+        });
+      });
+    }
+
+    // Cadre Résumé d'un des trois écrans (Enregistrer, Importer, détail de l'Historique).
+    // options : suffixe des identifiants, elementTexte (la transcription), lireSource, lirePassagesMuets,
+    // lirePromesseEntree (numéro de l'entrée dans l'historique), occupe (transcription en cours ?).
+    function creerCadreResume(options) {
+      var s = options.suffixe;
+      var zone = document.getElementById('zone-resume' + s);
+      var infos = document.getElementById('infos-resume' + s);
+      var message = document.getElementById('message-resume' + s);
+      var texte = document.getElementById('texte-resume' + s);
+      var boutonRefaire = document.getElementById('bouton-refaire-resume' + s);
+      var boutonResumer = document.querySelector('#actions-transcription' + s + ' [data-action="resumer"]');
+      var enCours = false;
+      var resumeAffiche = null;
+      var jeton = 0; // change à chaque nouveau texte : une réponse arrivée trop tard n'est pas affichée
+
+      brancherActionsTranscription('actions-resume' + s, texte, options.lireSource, 'resume');
+
+      function boutonsActifs(actifs) {
+        boutonResumer.disabled = !actifs;
+        boutonRefaire.disabled = !actifs;
+      }
+
+      function afficher(resume) {
+        resumeAffiche = resume;
+        texte.textContent = resume ? resume.texte : '';
+        infos.textContent = resume ? 'Résumé du ' + formaterDateHeure(resume.date) + ' · ' + nomCourtModele(resume.modele) : '';
+        boutonRefaire.hidden = !resume;
+        boutonResumer.textContent = resume ? '📝 Voir le résumé ↓' : '📝 Résumer';
+        zone.hidden = !resume && !message.textContent;
+      }
+
+      function vider() {
+        jeton++;
+        enCours = false;
+        boutonsActifs(true);
+        afficherMessageDans(message, '', '');
+        afficher(null);
+      }
+
+      function lancer(refaire) {
+        if (enCours || options.occupe()) return;
+        var transcription = options.elementTexte.textContent.trim();
+        if (!transcription) return;
+        if (!refaire && texte.textContent) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        zone.hidden = false;
+        if (transcription.length > LONGUEUR_MAX_RESUME_SIMPLE) {
+          afficherMessageDans(message, 'Texte trop long pour le résumé simple (environ ' +
+            formaterDureeLongue(dureeEstimeeTexte(transcription, options.lireSource())) +
+            '). Le résumé des longues réunions arrive à l\'étape 14.', 'erreur');
+          zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          return;
+        }
+        var monJeton = ++jeton;
+        var promesseEntree = options.lirePromesseEntree(); // capturée maintenant : l'entrée de CE texte
+        var passages = options.lirePassagesMuets() || [];
+        var precedent = resumeAffiche; // remis à l'écran si le nouveau résumé échoue
+        enCours = true;
+        boutonsActifs(false);
+        afficher(null);
+        zone.hidden = false;
+        afficherMessageDans(message, 'Résumé en cours…', '');
+        zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        demanderResume(transcription).then(function (resultat) {
+          var alerte = ligneAlerteResume(passages);
+          var resume = { texte: (alerte ? alerte + '\n\n' : '') + resultat.texte, date: Date.now(), modele: resultat.modele };
+          var sauvegarde = Promise.resolve(promesseEntree).then(function (id) {
+            if (id) return mettreAJourEntree(id, { resume: resume });
+          });
+          if (monJeton !== jeton) return;
+          enCours = false;
+          boutonsActifs(true);
+          afficherMessageDans(message, resultat.secours
+            ? 'Résumé fait avec le modèle de secours (' + nomCourtModele(resultat.modele) + ') : le modèle principal était indisponible ou à court de quota.'
+            : '', '');
+          afficher(resume);
+          sauvegarde.catch(function () {
+            if (monJeton === jeton) afficherMessageDans(message, 'Résumé fait, mais impossible de le garder dans l\'historique (espace plein ?).', 'erreur');
+          });
+        }).catch(function (erreur) {
+          if (monJeton !== jeton) return;
+          enCours = false;
+          boutonsActifs(true);
+          afficherMessageDans(message, erreur.messageUtilisateur || ('Erreur inattendue : ' + erreur.message), 'erreur');
+          afficher(precedent);
+          boutonRefaire.hidden = false;
+          boutonRefaire.textContent = precedent ? 'Refaire le résumé' : 'Réessayer le résumé';
+        });
+      }
+
+      boutonResumer.addEventListener('click', function () { lancer(false); });
+      boutonRefaire.addEventListener('click', function () {
+        lancer(true);
+        boutonRefaire.textContent = 'Refaire le résumé';
+      });
+
+      return {
+        vider: vider,
+        afficher: function (resume) {
+          resume = resume || null;
+          if (enCours) return;
+          if (resume === resumeAffiche || (resume && resumeAffiche && resume.date === resumeAffiche.date)) return; // déjà affiché
+          afficherMessageDans(message, '', '');
+          boutonRefaire.textContent = 'Refaire le résumé';
+          afficher(resume || null);
+        },
+        enCours: function () { return enCours; }
+      };
+    }
+
+    var cadreResumeEnregistrement = creerCadreResume({
+      suffixe: '',
+      elementTexte: texteTranscription,
+      lireSource: function () { return infosDernierEnregistrement; },
+      lirePassagesMuets: function () { return passagesMuetsDernierEnregistrement; },
+      lirePromesseEntree: function () { return promesseEntreeEnregistrement; },
+      occupe: function () { return transcriptionEnCours; }
+    });
+    var cadreResumeImport = creerCadreResume({
+      suffixe: '-import',
+      elementTexte: texteTranscriptionImport,
+      lireSource: function () { return infosImport; },
+      lirePassagesMuets: function () { return []; },
+      lirePromesseEntree: function () { return entreeImport && entreeImport.fichier === fichierImporte ? entreeImport.promesse : null; },
+      occupe: function () { return transcriptionImportEnCours; }
+    });
+    var cadreResumeHistorique = creerCadreResume({
+      suffixe: '-historique',
+      elementTexte: document.getElementById('texte-transcription-historique'),
+      lireSource: function () { return entreeDetail ? sourceDepuisEntree(entreeDetail) : null; },
+      lirePassagesMuets: function () { return entreeDetail ? entreeDetail.passagesMuets : []; },
+      lirePromesseEntree: function () { return entreeDetail ? entreeDetail.id : null; },
+      occupe: function () { return transcriptionHistoriqueEnCours; }
+    });
 
     // ---------- Historique (stockage IndexedDB sur le téléphone) ----------
     // Deux « magasins » dans la base : les textes (petits, listés souvent) et les audios (gros, lus à la demande).
@@ -3083,6 +3396,12 @@
         etiquetteMicro.textContent = '⚠ micro coupé';
         entete.appendChild(etiquetteMicro);
       }
+      if (entree.resume && entree.resume.texte) {
+        var etiquetteResume = document.createElement('span');
+        etiquetteResume.className = 'etiquette-resume';
+        etiquetteResume.textContent = '📝 résumé';
+        entete.appendChild(etiquetteResume);
+      }
       if (entree.statut !== 'transcrit') {
         var etiquette = document.createElement('span');
         etiquette.className = 'etiquette-statut';
@@ -3203,6 +3522,8 @@
         if (entree.pauses && entree.pauses.length) infos.push(decrirePauses(entree.pauses));
         sousTitreDetail.textContent = infos.join(' · ');
         texteDetail.textContent = entree.texte || '';
+        if (!memeEntree) cadreResumeHistorique.vider();
+        cadreResumeHistorique.afficher(entree.texte ? entree.resume : null);
         if (!memeEntree) afficherMessageDans(messageDetail, '', '');
         if (!entree.texte && !messageDetail.textContent) {
           afficherMessageDans(messageDetail, entree.aAudio ? 'Pas encore transcrit.' : 'Pas de texte, et l\'audio n\'a pas été gardé.', '');
@@ -3284,7 +3605,7 @@
         }
         afficherMessageDans(messageDetail, '', '');
         texteDetail.textContent = texte;
-        return mettreAJourEntree(entree.id, { texte: texte, statut: 'transcrit' });
+        return mettreAJourEntree(entree.id, { texte: texte, statut: 'transcrit', resume: null });
       }).catch(function (erreur) {
         transcriptionHistoriqueEnCours = false;
         boutonTranscrireHistorique.disabled = false;
@@ -3330,7 +3651,12 @@
       lireHistorique().then(function (entrees) {
         if (!entrees.length) return;
         var blocs = entrees.map(function (entree) {
-          return enTeteTranscription(sourceDepuisEntree(entree)) + '\r\n\r\n' + (entree.texte || '(pas encore transcrit)');
+          var bloc = enTeteTranscription(sourceDepuisEntree(entree)) + '\r\n\r\n' + (entree.texte || '(pas encore transcrit)');
+          if (entree.resume && entree.resume.texte) {
+            bloc += '\r\n\r\n--- Résumé (' + formaterDateHeure(entree.resume.date) + ', ' + nomCourtModele(entree.resume.modele) + ') ---\r\n\r\n' +
+              entree.resume.texte.replace(/\r?\n/g, '\r\n');
+          }
+          return bloc;
         });
         var d = new Date();
         var nomFichier = 'historique-transcriptions-' + d.getFullYear() + '-' + deuxChiffres(d.getMonth() + 1) + '-' + deuxChiffres(d.getDate()) + '.txt';
