@@ -5,7 +5,7 @@
 // Les appels à Groq (autre site) ne passent jamais par ici.
 // Il reçoit aussi les fichiers partagés depuis une autre appli (« Partager vers Transcripteur », Android).
 
-var VERSION_CACHE = 'transcripteur-v2';
+var VERSION_CACHE = 'transcripteur-v3';
 var CACHE_PARTAGE = 'transcripteur-partage';                  // le fichier partagé en attente (jamais effacé par une mise à jour)
 var ADRESSE_FICHIER_PARTAGE = './fichier-partage-en-attente';
 var DELAI_MAX_RESEAU = 4000; // ms : au-delà, on utilise la copie sur le téléphone
@@ -94,4 +94,15 @@ self.addEventListener('fetch', function (evenement) {
       });
     })
   );
+});
+
+// Toucher la notification « Enregistrement en cours » ramène sur l'appli.
+self.addEventListener('notificationclick', function (evenement) {
+  evenement.notification.close();
+  evenement.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (fenetres) {
+    for (var i = 0; i < fenetres.length; i++) {
+      if ('focus' in fenetres[i]) return fenetres[i].focus();
+    }
+    return self.clients.openWindow(self.registration.scope);
+  }));
 });
