@@ -5,7 +5,7 @@
 // Les appels à Groq (autre site) ne passent jamais par ici.
 // Il reçoit aussi les fichiers partagés depuis une autre appli (« Partager vers Transcripteur », Android).
 
-var VERSION_CACHE = 'transcripteur-v4';
+var VERSION_CACHE = 'transcripteur-v5';
 var CACHE_PARTAGE = 'transcripteur-partage';                  // le fichier partagé en attente (jamais effacé par une mise à jour)
 var ADRESSE_FICHIER_PARTAGE = './fichier-partage-en-attente';
 var DELAI_MAX_RESEAU = 4000; // ms : au-delà, on utilise la copie sur le téléphone
