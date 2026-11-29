@@ -85,6 +85,9 @@
       cursor: pointer;
     }
     .bouton-micro.en-cours { background: var(--couleur-erreur); }
+    .bouton-pause { min-width: 160px; }
+    .etat-pause { font-weight: 600; color: var(--couleur-accent) !important; }
+    .chrono.en-pause { opacity: 0.45; }
     .chrono {
       font-size: 32px;
       font-variant-numeric: tabular-nums;
@@ -247,6 +250,8 @@
       <div class="zone-enregistrement">
         <button type="button" id="bouton-enregistrer" class="bouton-micro">Démarrer</button>
         <div id="chrono-enregistrement" class="chrono">00:00</div>
+        <p id="etat-pause" class="etat-pause" aria-live="polite" hidden></p>
+        <button type="button" id="bouton-pause" class="bouton-secondaire bouton-pause" hidden>Pause</button>
         <p id="etat-anti-veille" class="infos" aria-live="polite"></p>
       </div>
 
@@ -524,6 +529,10 @@
     var arretDemandeParUtilisateur = false; // faux si c'est le téléphone qui a coupé l'enregistrement
     var dernierSonRecuA = 0;                // heure du dernier morceau de son reçu
     var passagesMuetsDernierEnregistrement = []; // passages sans son du dernier enregistrement (pour la transcription)
+    var pausesDernierEnregistrement = [];        // pauses : [{ t (position dans l'enregistrement, s), duree (s) }]
+    var pauseEnCours = null;                     // { depuis (heure), t (position) } pendant une pause
+    var dureePausesMs = 0;                       // total des pauses terminées
+    var dernierSonRecuPosition = 0;              // position (s) du dernier morceau de son reçu
 
     var boutonEnregistrer = document.getElementById('bouton-enregistrer');
     var chronoEnregistrement = document.getElementById('chrono-enregistrement');
@@ -545,8 +554,8 @@
     }
 
     function mettreAJourChrono() {
-      var secondes = (Date.now() - debutEnregistrement) / 1000;
-      chronoEnregistrement.textContent = formaterDuree(secondes);
+      chronoEnregistrement.textContent = formaterDuree(tempsEnregistrement());
+      afficherEtatPause();
       verifierMicroAEcran();
       afficherAlerteMicro();
     }
@@ -590,6 +599,7 @@
           if (evenement.data && evenement.data.size > 0) {
             morceauxAudio.push(evenement.data);
             dernierSonRecuA = Date.now();
+            dernierSonRecuPosition = tempsEnregistrement();
           }
         });
         enregistreurAudio.addEventListener('stop', terminerEnregistrement);
@@ -597,6 +607,10 @@
 
         arretDemandeParUtilisateur = false;
         passagesMuetsDernierEnregistrement = [];
+        pausesDernierEnregistrement = [];
+        pauseEnCours = null;
+        dureePausesMs = 0;
+        promesseEntreeEnregistrement = null;
         demarrerAnalyseMicro(flux, table);
         enregistreurAudio.start(1000); // un morceau par seconde
         debutEnregistrement = Date.now();
@@ -608,6 +622,9 @@
         boutonEnregistrer.disabled = false;
         boutonEnregistrer.textContent = 'Arrêter';
         boutonEnregistrer.classList.add('en-cours');
+        boutonPause.hidden = false;
+        boutonPause.disabled = false;
+        boutonPause.textContent = 'Pause';
         afficherMessageEnregistrement('Enregistrement en cours… Tu peux parler.', '');
         if (TRANSCRIPTION_DIRECTE_ACTIVEE) demarrerTranscriptionDirecte();
       }).catch(function (erreur) {
@@ -632,9 +649,16 @@
     // On continue d'enregistrer un court instant après l'appui sur Arrêter,
     // pour ne pas couper les derniers sons encore en route dans le téléphone.
     function arreterEnregistrement() {
-      if (!enregistreurAudio || enregistreurAudio.state === 'inactive' || enFinalisation) return;
+      if (!enregistreurAudio || enregistreurAudio.state === 'inactive' || enFinalisation || pauseEnPreparation) return;
       enFinalisation = true;
       arretDemandeParUtilisateur = true;
+      boutonPause.disabled = true;
+      if (pauseEnCours) {
+        // Arrêt pendant une pause : rien à finir d'enregistrer.
+        terminerPause(false);
+        enregistreurAudio.stop();
+        return;
+      }
       boutonEnregistrer.disabled = true;
       boutonEnregistrer.textContent = 'Finalisation…';
       afficherMessageEnregistrement('Finalisation…', '');
@@ -698,8 +722,10 @@
     ].join('\n');
 
     // Temps écoulé depuis le début de l'enregistrement, en secondes (= position dans le fichier audio).
+    // Les pauses ne comptent pas : le fichier audio ne les contient pas.
     function tempsEnregistrement() {
-      return (Date.now() - debutEnregistrement) / 1000;
+      var maintenant = pauseEnCours ? pauseEnCours.depuis : Date.now();
+      return Math.max(0, maintenant - debutEnregistrement - dureePausesMs) / 1000;
     }
 
     // Lance la mesure du son et la surveillance du micro pour un nouvel enregistrement.
@@ -758,6 +784,161 @@
         analyse.active = false; // la mesure n'est pas possible : seules les périodes cachées seront signalées
       });
     }
+
+    // ---------- Pause et reprise ----------
+    // Pendant une pause : l'enregistreur est en pause (le fichier ne contient pas la pause), le chrono
+    // est figé, le micro est libéré (le voyant d'Android s'éteint) et la surveillance du micro dort.
+    // À la reprise, un micro neuf est branché sur la table de mixage : même fichier, même entrée.
+    var DUREE_MIN_PAUSE_SIGNALEE = 5;  // s : une pause plus courte n'est pas marquée dans le texte
+    var boutonPause = document.getElementById('bouton-pause');
+    var etatPause = document.getElementById('etat-pause');
+    var pauseEnPreparation = false;    // vrai pendant la reprise (attente du micro)
+
+    function formaterDureePause(secondes) {
+      secondes = Math.round(secondes);
+      return secondes < 60 ? secondes + ' s' : formaterDureeLongue(secondes);
+    }
+
+    // « 2 pauses (14 min) »
+    function decrirePauses(pauses) {
+      var total = pauses.reduce(function (somme, p) { return somme + p.duree; }, 0);
+      return pauses.length + (pauses.length > 1 ? ' pauses' : ' pause') + ' (' + formaterDureePause(total) + ')';
+    }
+
+    // Repères à placer dans le texte : passages sans son et pauses (assez longues).
+    function reperesTranscription(passagesMuets, pauses) {
+      return (passagesMuets || []).concat((pauses || []).filter(function (p) {
+        return p.duree >= DUREE_MIN_PAUSE_SIGNALEE;
+      }).map(function (p) {
+        return { debut: p.t, fin: p.t, cause: 'pause', duree: p.duree };
+      }));
+    }
+
+    function afficherEtatPause() {
+      if (!pauseEnCours) { etatPause.hidden = true; return; }
+      etatPause.hidden = false;
+      etatPause.textContent = 'En pause depuis ' + formaterDureePassage((Date.now() - pauseEnCours.depuis) / 1000);
+    }
+
+    function mettrePause() {
+      if (!enregistreurAudio || enregistreurAudio.state !== 'recording' || enFinalisation || pauseEnPreparation) return;
+      var analyse = analyseMicro;
+      var position = tempsEnregistrement();
+      // Clôt un éventuel silence en cours : la pause n'est pas une coupure du micro.
+      if (analyse) {
+        if (analyse.debutSilence !== null) { ajouterPassageMuet(analyse, analyse.debutSilence, position); analyse.debutSilence = null; }
+        if (analyse.debutCoupure !== null) { ajouterPassageMuet(analyse, analyse.debutCoupure, position); analyse.debutCoupure = null; }
+      }
+      try { enregistreurAudio.pause(); } catch (erreur) { return; }
+      pauseEnCours = { depuis: Date.now(), t: position };
+      // Libère le micro (possible seulement avec la table de mixage, qui permet d'en rebrancher un neuf).
+      if (tableMixage) {
+        try { if (tableMixage.source) tableMixage.source.disconnect(); } catch (erreur) {}
+        tableMixage.source = null;
+        if (fluxMicro) fluxMicro.getTracks().forEach(function (piste) { piste.stop(); });
+      }
+      relacherAntiVeille('enregistrement'); // l'écran peut s'éteindre normalement pendant la pause
+      fermerNotificationMicro();
+      boutonPause.textContent = 'Reprendre';
+      chronoEnregistrement.classList.add('en-pause');
+      afficherMessageEnregistrement('En pause : rien n\'est enregistré. Appuie sur « Reprendre » pour continuer le même enregistrement.', '');
+      afficherEtatPause();
+      afficherAlerteMicro();
+      sauvegarderPendantPause();
+    }
+
+    // Garde dans l'Historique tout ce qui a été enregistré jusqu'ici (si Android ferme l'appli pendant la pause).
+    function sauvegarderPendantPause() {
+      var enregistreur = enregistreurAudio;
+      if (!enregistreur) return;
+      var sauver = function () {
+        if (enregistreurAudio !== enregistreur || !pauseEnCours) return;
+        var audio = new Blob(morceauxAudio, { type: enregistreur.mimeType || 'audio/webm' });
+        if (!audio.size) return;
+        var champs = {
+          source: 'enregistrement',
+          nomFichierAudio: '',
+          dureeSecondes: pauseEnCours.t,
+          texte: '',
+          statut: 'a-transcrire',
+          passagesMuets: analyseMicro ? avecCauses(analyseMicro, analyseMicro.passages) : [],
+          pauses: pausesDernierEnregistrement.slice()
+        };
+        var precedente = promesseEntreeEnregistrement;
+        promesseEntreeEnregistrement = (precedente || Promise.resolve(null)).catch(function () { return null; }).then(function (id) {
+          if (id) return remplacerEntreeEtAudio(id, champs, audio).then(function () { return id; });
+          return ajouterAuHistorique(Object.assign({ date: Date.now() }, champs), audio);
+        }).catch(function () { return null; });
+      };
+      enregistreur.addEventListener('dataavailable', function unique() {
+        enregistreur.removeEventListener('dataavailable', unique);
+        setTimeout(sauver, 0); // après l'ajout du morceau à morceauxAudio
+      });
+      try { enregistreur.requestData(); } catch (erreur) { sauver(); }
+    }
+
+    // garder : faux quand on arrête pendant la pause (une pause finale n'a pas à être marquée).
+    function terminerPause(garder) {
+      if (!pauseEnCours) return;
+      var dureeMs = Date.now() - pauseEnCours.depuis;
+      dureePausesMs += dureeMs;
+      if (garder !== false) {
+        pausesDernierEnregistrement.push({ t: Math.round(pauseEnCours.t * 10) / 10, duree: Math.round(dureeMs / 100) / 10 });
+      }
+      pauseEnCours = null;
+      // L'horloge de la mesure a continué pendant la pause, pas l'enregistrement : on recale.
+      var analyse = analyseMicro;
+      if (analyse && analyse.contexte && analyse.active) {
+        analyse.horlogeReprise = analyse.contexte.currentTime;
+        analyse.ecart = tempsEnregistrement() - analyse.contexte.currentTime;
+        // Le micro était débranché : la mesure est « en silence » jusqu'à ce que le son revienne.
+        analyse.debutSilence = tableMixage ? tempsEnregistrement() : null;
+      }
+    }
+
+    function reprendreEnregistrement() {
+      if (!pauseEnCours || pauseEnPreparation || !enregistreurAudio) return;
+      pauseEnPreparation = true;
+      boutonPause.disabled = true;
+      boutonPause.textContent = 'Reprise…';
+      var table = tableMixage;
+      var micro = table
+        ? reprendreTableMixage().then(function () { return navigator.mediaDevices.getUserMedia({ audio: true }); })
+        : Promise.resolve(null);
+      micro.then(function (flux) {
+        pauseEnPreparation = false;
+        if (!enregistreurAudio || !pauseEnCours || enFinalisation) {
+          if (flux) flux.getTracks().forEach(function (piste) { piste.stop(); });
+          return;
+        }
+        if (flux && tableMixage === table) {
+          fluxMicro = flux;
+          table.source = table.contexte.createMediaStreamSource(flux);
+          table.source.connect(table.entree);
+          if (analyseMicro) surveillerPistesMicro(analyseMicro, flux);
+        }
+        terminerPause(true);
+        enregistreurAudio.resume();
+        activerAntiVeille('enregistrement');
+        boutonPause.disabled = false;
+        boutonPause.textContent = 'Pause';
+        chronoEnregistrement.classList.remove('en-pause');
+        afficherMessageEnregistrement('Enregistrement en cours… Tu peux parler.', '');
+        afficherEtatPause();
+        afficherAlerteMicro();
+      }).catch(function (erreur) {
+        pauseEnPreparation = false;
+        boutonPause.disabled = false;
+        boutonPause.textContent = 'Reprendre';
+        afficherMessageEnregistrement('Impossible de reprendre le micro (' + ((erreur && erreur.name) || 'erreur inconnue') +
+          '). Réessaie, ou appuie sur « Arrêter » : ce qui a été enregistré est gardé.', 'erreur');
+      });
+    }
+
+    boutonPause.addEventListener('click', function () {
+      if (pauseEnCours) reprendreEnregistrement(); else mettrePause();
+    });
+
 
     // ---------- Table de mixage et relance du micro ----------
     // Quand Android coupe le micro (écran éteint, autre appli), il ne le rend pas au retour :
@@ -824,7 +1005,7 @@
           afficherAlerteMicro();
         });
         piste.addEventListener('ended', function () {
-          if (!estActuelle()) return;
+          if (!estActuelle() || pauseEnCours) return;
           if (tableMixage) relancerMicro(); // micro repris par le téléphone : on en demande un neuf
           else interrompreEnregistrement();
         });
@@ -844,7 +1025,7 @@
 
     // auRetour : vrai juste après le retour sur l'appli (on relance au moindre doute).
     function relancerMicroSiMuet(auRetour) {
-      if (!tableMixage || !enregistreurAudio || enregistreurAudio.state === 'inactive') return;
+      if (!tableMixage || !enregistreurAudio || enregistreurAudio.state !== 'recording' || pauseEnPreparation) return;
       if (document.visibilityState !== 'visible') return;
       var sansMesure = !analyseMicro || !analyseMicro.active;
       if (microSembleMuet(auRetour ? 0 : DUREE_MIN_PASSAGE_MUET) || (auRetour && sansMesure)) relancerMicro();
@@ -852,7 +1033,7 @@
 
     // Appelée par le chrono (4 fois par seconde) tant que l'appli est à l'écran.
     function verifierMicroAEcran() {
-      if (!tableMixage || document.visibilityState !== 'visible') return;
+      if (!tableMixage || pauseEnCours || pauseEnPreparation || document.visibilityState !== 'visible') return;
       reprendreTableMixage();
       if (Date.now() - derniereTentativeRelance >= INTERVALLE_RELANCE_MICRO) relancerMicroSiMuet(false);
     }
@@ -873,7 +1054,7 @@
         return navigator.mediaDevices.getUserMedia({ audio: true });
       }).then(function (flux) {
         relanceMicroEnCours = false;
-        if (tableMixage !== table || !enregistreurAudio) {
+        if (tableMixage !== table || !enregistreurAudio || pauseEnCours) {
           flux.getTracks().forEach(function (piste) { piste.stop(); });
           return;
         }
@@ -901,11 +1082,14 @@
 
     function recevoirMesureMicro(analyse, mesure) {
       if (analyseMicro !== analyse || !analyse.active) return;
+      if (pauseEnCours) return; // pendant une pause, le silence est normal
       if (mesure.type === 'debut') {
         analyse.debutSilence = mesure.t + analyse.ecart;
       } else if (mesure.type === 'fin') {
         analyse.debutSilence = null;
-        ajouterPassageMuet(analyse, mesure.debut + analyse.ecart, mesure.fin + analyse.ecart);
+        // Un silence commencé avant la reprise ne compte qu'à partir de la reprise.
+        var debutMesure = Math.max(mesure.debut, analyse.horlogeReprise || 0);
+        ajouterPassageMuet(analyse, debutMesure + analyse.ecart, mesure.fin + analyse.ecart);
         afficherAlerteMicro();
       }
     }
@@ -953,7 +1137,7 @@
     // Appelée à chaque passage au premier plan ou en arrière-plan pendant un enregistrement.
     function noterVisibilitePendantEnregistrement() {
       var analyse = analyseMicro;
-      if (!analyse || !enregistreurAudio) return;
+      if (!analyse || !enregistreurAudio || pauseEnCours) return;
       var maintenant = tempsEnregistrement();
       if (document.visibilityState === 'hidden') {
         if (analyse.masqueDepuis !== null) return;
@@ -1083,6 +1267,7 @@
       noterVisibilitePendantEnregistrement();
       if (document.visibilityState !== 'visible' || !fluxMicro || !enregistreurAudio) return;
       if (enregistreurAudio.state === 'inactive') { interrompreEnregistrement(); return; }
+      if (pauseEnCours) return; // en pause, le micro est libéré : rien à vérifier
       var microCoupe = fluxMicro.getAudioTracks().some(function (piste) { return piste.readyState === 'ended'; });
       if (tableMixage) {
         // Relance d'abord la table de mixage si Android l'a mise en pause, puis vérifie le micro.
@@ -1100,11 +1285,15 @@
       arreterTranscriptionDirecte();
       relacherAntiVeille('enregistrement');
       var interrompu = !arretDemandeParUtilisateur;
+      if (pauseEnCours) terminerPause(false);
+      boutonPause.hidden = true;
+      etatPause.hidden = true;
+      chronoEnregistrement.classList.remove('en-pause');
       var bilanMicro = terminerAnalyseMicro();
       passagesMuetsDernierEnregistrement = bilanMicro.passages;
       var avertissementMicro = decrireBilanMicro(bilanMicro);
       // Si le téléphone a coupé, la durée s'arrête au dernier son reçu.
-      var dureeSecondes = ((interrompu ? Math.max(dernierSonRecuA, debutEnregistrement) : Date.now()) - debutEnregistrement) / 1000;
+      var dureeSecondes = interrompu ? Math.min(dernierSonRecuPosition, tempsEnregistrement()) : tempsEnregistrement();
       infosDernierEnregistrement = { date: new Date(), dureeSecondes: dureeSecondes, nomFichierAudio: '' };
       if (fluxMicro) {
         fluxMicro.getTracks().forEach(function (piste) { piste.stop(); });
@@ -1131,6 +1320,7 @@
       corrigerDureeLecteur(lecteurAudio);
       var tailleMo = (audioEnregistre.size / (1024 * 1024)).toFixed(2);
       infosEnregistrement.textContent = 'Durée : ' + formaterDuree(dureeSecondes) +
+        (pausesDernierEnregistrement.length ? ' · ' + decrirePauses(pausesDernierEnregistrement) : '') +
         ' · Taille : ' + tailleMo + ' Mo · Format : ' + type.split(';')[0];
       zoneReecoute.hidden = false;
       if (interrompu) {
@@ -1144,15 +1334,22 @@
       }
 
       // Sauvegarde tout de suite (avec l'audio) : rien n'est perdu si la transcription échoue.
-      promesseEntreeEnregistrement = ajouterAuHistorique({
-        date: infosDernierEnregistrement.date.getTime(),
+      // Si une pause a déjà créé l'entrée, on la complète au lieu d'en créer une deuxième.
+      var champsEntree = {
         source: 'enregistrement',
         nomFichierAudio: '',
         dureeSecondes: dureeSecondes,
         texte: '',
         statut: 'a-transcrire',
-        passagesMuets: passagesMuetsDernierEnregistrement
-      }, audioEnregistre).catch(function () {
+        passagesMuets: passagesMuetsDernierEnregistrement,
+        pauses: pausesDernierEnregistrement
+      };
+      var audioAGarder = audioEnregistre;
+      var entreeDejaCreee = promesseEntreeEnregistrement;
+      promesseEntreeEnregistrement = (entreeDejaCreee || Promise.resolve(null)).catch(function () { return null; }).then(function (id) {
+        if (id) return remplacerEntreeEtAudio(id, champsEntree, audioAGarder).then(function () { return id; });
+        return ajouterAuHistorique(Object.assign({ date: infosDernierEnregistrement.date.getTime() }, champsEntree), audioAGarder);
+      }).catch(function () {
         afficherMessageEnregistrement('Enregistrement terminé, mais impossible de le garder dans l\'historique (espace plein ?).', 'erreur');
         return null;
       });
@@ -1277,7 +1474,7 @@
       transcrireAudio(audioEnregistre, nomFichier, function (message, textePartiel) {
         afficherMessageTranscription(message, '');
         texteTranscription.textContent = textePartiel;
-      }, passagesMuetsDernierEnregistrement).then(function (texte) {
+      }, reperesTranscription(passagesMuetsDernierEnregistrement, pausesDernierEnregistrement)).then(function (texte) {
         transcriptionEnCours = false;
         if (!texte) {
           afficherMessageTranscription('Aucune parole détectée dans l\'enregistrement.', 'erreur');
@@ -1358,11 +1555,12 @@
     }
 
     function texteRepereSansSon(passage) {
+      if (passage.cause === 'pause') return '[… pause de ' + formaterDureePause(passage.duree) + ' …]';
       return '[… ' + formaterDureePassage(passage.fin - passage.debut) + ' sans son : ' + texteCausePassage(passage.cause) + ' …]';
     }
 
     function retirerReperesSansSon(texte) {
-      return texte.replace(/\[… [^\]]* sans son : [^\]]* …\]/g, ' ').replace(/\s+/g, ' ').trim();
+      return texte.replace(/\[… [^\]]* …\]/g, ' ').replace(/\s+/g, ' ').trim();
     }
 
     // Reconstruit le texte à partir des phrases de Whisper, sans les phrases inventées,
@@ -2641,6 +2839,20 @@
       });
     }
 
+    // Met à jour une entrée et remplace son audio (enregistrement mis en pause puis terminé).
+    function remplacerEntreeEtAudio(id, champs, audio) {
+      return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_AUDIOS], 'readwrite', function (m) {
+        var demande = m[MAGASIN_TRANSCRIPTIONS].get(id);
+        demande.onsuccess = function () {
+          if (!demande.result) return;
+          m[MAGASIN_TRANSCRIPTIONS].put(Object.assign(demande.result, champs, {
+            aAudio: true, typeAudio: audio.type || '', tailleAudio: audio.size
+          }));
+          m[MAGASIN_AUDIOS].put({ id: id, audio: audio });
+        };
+      }).then(function () { rafraichirHistoriqueSiVisible(id); });
+    }
+
     function mettreAJourEntree(id, champs) {
       return transactionHistorique([MAGASIN_TRANSCRIPTIONS], 'readwrite', function (m) {
         var demande = m[MAGASIN_TRANSCRIPTIONS].get(id);
@@ -2920,6 +3132,7 @@
         if (entree.passagesMuets && entree.passagesMuets.length) {
           infos.push('⚠ Micro coupé : ' + decrirePassagesMuets(entree.passagesMuets));
         }
+        if (entree.pauses && entree.pauses.length) infos.push(decrirePauses(entree.pauses));
         sousTitreDetail.textContent = infos.join(' · ');
         texteDetail.textContent = entree.texte || '';
         if (!memeEntree) afficherMessageDans(messageDetail, '', '');
@@ -2992,7 +3205,7 @@
       transcrireAudio(audio, nomFichier, function (message, textePartiel) {
         afficherMessageDans(messageDetail, message, '');
         texteDetail.textContent = textePartiel;
-      }, entree.passagesMuets || []).then(function (texte) {
+      }, reperesTranscription(entree.passagesMuets, entree.pauses)).then(function (texte) {
         transcriptionHistoriqueEnCours = false;
         boutonTranscrireHistorique.disabled = false;
         boutonTranscrireHistorique.textContent = 'Transcrire';
@@ -3219,7 +3432,7 @@
 
     boutonEnregistrer.addEventListener('click', function () {
       if (enPreparation || enFinalisation) return;
-      if (enregistreurAudio && enregistreurAudio.state === 'recording') {
+      if (enregistreurAudio && enregistreurAudio.state !== 'inactive') {
         arreterEnregistrement();
       } else {
         demarrerEnregistrement();
