@@ -1509,18 +1509,15 @@
       return (octets / (1024 * 1024)).toFixed(1) + ' Mo';
     }
 
-    champFichierImport.addEventListener('change', function () {
-      var fichier = champFichierImport.files && champFichierImport.files[0];
-      champFichierImport.value = ''; // permet de rechoisir le même fichier
-      if (!fichier) return;
-
+    // Prépare un fichier pour la transcription. Utilisée par le bouton « Choisir… » et par le partage.
+    function choisirFichierImport(fichier) {
       zoneTranscriptionImport.hidden = true;
       var nomPourGroq = nomFichierPourGroq(fichier);
       if (!nomPourGroq) {
         fichierImporte = null;
         zoneFichierImport.hidden = true;
         afficherMessageDans(messageImport, 'Format non pris en charge (' + fichier.name +
-          '). Formats acceptés : mp3, m4a, mp4, wav, ogg, opus, webm, flac.', 'erreur');
+          '). Formats acceptés : mp3, m4a, mp4, mov, wav, ogg, opus, webm, flac.', 'erreur');
         return;
       }
 
@@ -1539,6 +1536,12 @@
       } else if (fichier.size > TAILLE_MAX_FICHIER_GROQ) {
         afficherMessageDans(messageImport, 'Ce fichier fait plus de 25 Mo : il sera découpé en morceaux automatiquement.', '');
       }
+    }
+
+    champFichierImport.addEventListener('change', function () {
+      var fichier = champFichierImport.files && champFichierImport.files[0];
+      champFichierImport.value = ''; // permet de rechoisir le même fichier
+      if (fichier) choisirFichierImport(fichier);
     });
 
     // Ajoute la durée aux informations dès que le lecteur la connaît.
@@ -2482,6 +2485,48 @@
     });
 
     mettreAJourZoneInstallation();
+
+    // ---------- Fichier reçu par « Partager vers Transcripteur » (Android, appli installée) ----------
+    // Le service worker range le fichier partagé, puis ouvre l'appli avec ?partage=1 dans l'adresse.
+    var CACHE_PARTAGE = 'transcripteur-partage';
+    var ADRESSE_FICHIER_PARTAGE = 'fichier-partage-en-attente';
+
+    function recupererFichierPartage() {
+      if (!window.caches) return;
+      var etat = new URLSearchParams(location.search).get('partage');
+      if (!etat) {
+        // Ouverture normale : on fait le ménage d'un éventuel ancien fichier partagé.
+        caches.open(CACHE_PARTAGE).then(function (cache) { return cache.delete(ADRESSE_FICHIER_PARTAGE); }).catch(function () {});
+        return;
+      }
+      history.replaceState(null, '', location.pathname); // retire ?partage de l'adresse
+      afficherEcran('importer');
+      if (etat === 'vide' || etat === 'erreur') {
+        afficherMessageDans(messageImport, 'Aucun fichier n\'a été reçu par le partage. Réessaie, ou utilise le bouton ci-dessus.', 'erreur');
+        return;
+      }
+      caches.open(CACHE_PARTAGE).then(function (cache) {
+        return cache.match(ADRESSE_FICHIER_PARTAGE);
+      }).then(function (reponse) {
+        if (!reponse) {
+          afficherMessageDans(messageImport, 'Le fichier partagé est introuvable. Partage-le à nouveau.', 'erreur');
+          return;
+        }
+        var nom = decodeURIComponent(reponse.headers.get('X-Nom-Fichier') || 'fichier-partage');
+        var nombre = parseInt(reponse.headers.get('X-Nombre-Fichiers') || '1', 10);
+        return reponse.blob().then(function (contenu) {
+          choisirFichierImport(new File([contenu], nom, { type: contenu.type || reponse.headers.get('Content-Type') || '' }));
+          if (nombre > 1 && fichierImporte) {
+            afficherMessageDans(messageImport, (messageImport.textContent ? messageImport.textContent + ' ' : '') +
+              'Tu as partagé ' + nombre + ' fichiers : seul le premier est ouvert.', '');
+          }
+        });
+      }).catch(function () {
+        afficherMessageDans(messageImport, 'Impossible de lire le fichier partagé. Utilise le bouton ci-dessus.', 'erreur');
+      });
+    }
+
+    recupererFichierPartage();
 
     // Copie de l'appli sur le téléphone, pour qu'elle s'ouvre sans réseau.
     if ('serviceWorker' in navigator) {
