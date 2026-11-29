@@ -69,8 +69,8 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 16px;
-      margin-top: 32px;
+      gap: 12px;
+      margin-top: 20px;
     }
     .bouton-micro {
       width: 140px;
@@ -85,7 +85,18 @@
       cursor: pointer;
     }
     .bouton-micro.en-cours { background: var(--couleur-erreur); }
-    .bouton-pause { min-width: 160px; }
+    .bouton-pause { min-width: 160px; visibility: hidden; }
+    .bouton-pause.visible { visibility: visible; }
+    /* Places fixes : rien ne bouge quand un message apparaît ou change. */
+    .zone-alerte { margin-top: 12px !important; min-height: 5.6em; line-height: 1.4 !important; font-size: 14px; }
+    .zone-alerte.conseil { color: var(--couleur-texte-discret) !important; }
+    .zone-alerte.en-alerte { color: var(--couleur-erreur) !important; font-weight: 600; }
+    .zone-etat { min-height: 3em; text-align: center; }
+    .zone-etat p { margin: 0 !important; }
+    .zone-message { min-height: 4.2em; line-height: 1.4 !important; }
+    .niveau-micro { width: 200px; height: 8px; border-radius: 4px; background: var(--couleur-bordure); overflow: hidden; visibility: hidden; }
+    .niveau-micro.visible { visibility: visible; }
+    #barre-niveau-micro { height: 100%; width: 0; background: var(--couleur-succes); transition: width 0.1s linear; }
     .etat-pause { font-weight: 600; color: var(--couleur-accent) !important; }
     .chrono.en-pause { opacity: 0.45; }
     .chrono {
@@ -243,19 +254,21 @@
     <section id="ecran-enregistrer" class="ecran">
       <h2>Enregistrer</h2>
       <p>Appuie sur le bouton, attends qu'il passe au rouge, puis parle. Tu pourras réécouter ton enregistrement.</p>
-      <p class="infos">Garde Transcripteur à l'écran pendant l'enregistrement : si tu éteins l'écran ou passes sur une autre appli, le téléphone peut couper le micro. L'appli te le signale si cela arrive.</p>
 
-      <p id="alerte-micro" class="message erreur" role="alert" hidden></p>
+      <p id="alerte-micro" class="zone-alerte conseil" role="status" aria-live="polite">Garde Transcripteur à l'écran pendant l'enregistrement : si tu éteins l'écran ou passes sur une autre appli, le téléphone peut couper le micro. L'appli te le signale si cela arrive.</p>
 
       <div class="zone-enregistrement">
         <button type="button" id="bouton-enregistrer" class="bouton-micro">Démarrer</button>
         <div id="chrono-enregistrement" class="chrono">00:00</div>
-        <p id="etat-pause" class="etat-pause" aria-live="polite" hidden></p>
-        <button type="button" id="bouton-pause" class="bouton-secondaire bouton-pause" hidden>Pause</button>
-        <p id="etat-anti-veille" class="infos" aria-live="polite"></p>
+        <div class="niveau-micro" id="niveau-micro" aria-hidden="true"><div id="barre-niveau-micro"></div></div>
+        <button type="button" id="bouton-pause" class="bouton-secondaire bouton-pause" disabled>Pause</button>
+        <div class="zone-etat">
+          <p id="etat-pause" class="etat-pause" aria-live="polite" hidden></p>
+          <p id="etat-anti-veille" class="infos" aria-live="polite"></p>
+        </div>
       </div>
 
-      <p id="message-enregistrement" class="message" role="status"></p>
+      <p id="message-enregistrement" class="message zone-message" role="status"></p>
 
       <div id="zone-texte-direct" class="zone-texte-direct" hidden>
         <div class="titre-zone">Texte en direct (provisoire)</div>
@@ -622,7 +635,8 @@
         boutonEnregistrer.disabled = false;
         boutonEnregistrer.textContent = 'Arrêter';
         boutonEnregistrer.classList.add('en-cours');
-        boutonPause.hidden = false;
+        boutonPause.classList.add('visible');
+        niveauMicro.classList.add('visible');
         boutonPause.disabled = false;
         boutonPause.textContent = 'Pause';
         afficherMessageEnregistrement('Enregistrement en cours… Tu peux parler.', '');
@@ -676,44 +690,70 @@
     // par un petit programme qui tourne à côté de la page (AudioWorklet), même quand elle est cachée.
     var DUREE_MIN_PASSAGE_MUET = 2;       // s : en dessous, un silence parfait n'est pas signalé
     var DUREE_SON_FIN_COUPURE = 0.5;      // s de vrai son nécessaires pour terminer une coupure
+    var TOLERANCE_TROU = 0.25;            // s : un trou de silence parfait plus court est ignoré
+    var DUREE_MIN_COUPURE_A_L_ECRAN = 10; // s : appli à l'écran, un silence plus court n'est pas une coupure
     var ECART_MAX_FUSION_PASSAGES = 5;    // s : deux coupures plus proches sont comptées comme une seule
     var SEUIL_SILENCE_PARFAIT = 0.00001;  // amplitude sous laquelle le son est considéré comme nul
     var analyseMicro = null;              // mesures de l'enregistrement en cours
     var alerteMicro = document.getElementById('alerte-micro');
 
+    // Le son du micro arrive par paquets : sur un vrai téléphone, de très brefs trous de silence parfait
+    // (quelques millisecondes) apparaissent même quand on parle. On n'en tient pas compte :
+    // - un silence ne commence qu'après TOLERANCE_TROU s de silence parfait sans interruption ;
+    // - il se termine après DUREE_SON_FIN_COUPURE s de son, les trous plus courts que TOLERANCE_TROU étant ignorés.
     var CODE_ANALYSEUR_SILENCE = [
       'class AnalyseurSilence extends AudioWorkletProcessor {',
       '  constructor(options) {',
       '    super();',
       '    this.seuil = options.processorOptions.seuil;',
       '    this.enSilence = false;',
-      '    this.debut = 0;',
+      '    this.debutZeros = null;',
       '    this.sonDepuis = null;',
+      '    this.dernierSon = 0;',
+      '    this.debut = 0;',
+      '    this.crete = 0;',
+      '    this.dernierNiveau = 0;',
       '  }',
       '  process(entrees) {',
       '    var canaux = entrees[0] || [];',
-      '    var silence = true;',
-      '    for (var c = 0; c < canaux.length && silence; c++) {',
+      '    var crete = 0;',
+      '    for (var c = 0; c < canaux.length; c++) {',
       '      var donnees = canaux[c];',
       '      for (var i = 0; i < donnees.length; i++) {',
-      '        if (donnees[i] > this.seuil || donnees[i] < -this.seuil) { silence = false; break; }',
+      '        var v = donnees[i] < 0 ? -donnees[i] : donnees[i];',
+      '        if (v > crete) crete = v;',
       '      }',
       '    }',
-      '    if (silence) {',
-      '      this.sonDepuis = null;',
-      '      if (!this.enSilence) {',
+      '    var t = currentTime;',
+      '    if (crete > this.crete) this.crete = crete;',
+      '    if (t - this.dernierNiveau >= 0.1) {',
+      '      this.port.postMessage({ type: "niveau", crete: this.crete });',
+      '      this.crete = 0;',
+      '      this.dernierNiveau = t;',
+      '    }',
+      '    var silence = crete <= this.seuil;',
+      '    if (!this.enSilence) {',
+      '      if (!silence) { this.debutZeros = null; return true; }',
+      '      if (this.debutZeros === null) this.debutZeros = t;',
+      '      if (t - this.debutZeros >= ' + TOLERANCE_TROU + ') {',
       '        this.enSilence = true;',
-      '        this.debut = currentTime;',
-      '        this.port.postMessage({ type: "debut", t: currentTime });',
-      '      }',
-      '    } else if (this.enSilence) {',
-      '      // Un bref bout de son ne met pas fin à la coupure : il faut du son pendant ' + DUREE_SON_FIN_COUPURE + ' s.',
-      '      if (this.sonDepuis === null) this.sonDepuis = currentTime;',
-      '      if (currentTime - this.sonDepuis >= ' + DUREE_SON_FIN_COUPURE + ') {',
-      '        this.enSilence = false;',
-      '        this.port.postMessage({ type: "fin", debut: this.debut, fin: this.sonDepuis });',
+      '        this.debut = this.debutZeros;',
       '        this.sonDepuis = null;',
+      '        this.port.postMessage({ type: "debut", t: this.debut });',
       '      }',
+      '      return true;',
+      '    }',
+      '    if (silence) {',
+      '      if (this.sonDepuis !== null && t - this.dernierSon > ' + TOLERANCE_TROU + ') this.sonDepuis = null;',
+      '      return true;',
+      '    }',
+      '    this.dernierSon = t;',
+      '    if (this.sonDepuis === null) this.sonDepuis = t;',
+      '    if (t - this.sonDepuis >= ' + DUREE_SON_FIN_COUPURE + ') {',
+      '      this.enSilence = false;',
+      '      this.debutZeros = null;',
+      '      this.port.postMessage({ type: "fin", debut: this.debut, fin: this.sonDepuis });',
+      '      this.sonDepuis = null;',
       '    }',
       '    return true;',
       '  }',
@@ -745,7 +785,7 @@
         relances: []           // relances du micro : [{ t, reussie, erreur }]
       };
       analyseMicro = analyse;
-      alerteMicro.hidden = true;
+      montrerZoneAlerte('');
       surveillerPistesMicro(analyse, flux);
 
       var Contexte = window.AudioContext || window.webkitAudioContext;
@@ -783,6 +823,16 @@
       }).catch(function () {
         analyse.active = false; // la mesure n'est pas possible : seules les périodes cachées seront signalées
       });
+    }
+
+    // ---------- Barre de niveau du micro ----------
+    var niveauMicro = document.getElementById('niveau-micro');
+    var barreNiveauMicro = document.getElementById('barre-niveau-micro');
+    // crete : amplitude maximale des 0,1 dernière seconde (0 à 1). La barre va de -60 dB (vide) à 0 dB (pleine).
+    function afficherNiveauMicro(crete) {
+      var pourcentage = 0;
+      if (crete && crete > 0) pourcentage = Math.max(0, Math.min(100, (20 * Math.log10(crete) + 60) / 60 * 100));
+      barreNiveauMicro.style.width = pourcentage + '%';
     }
 
     // ---------- Pause et reprise ----------
@@ -841,6 +891,7 @@
       fermerNotificationMicro();
       boutonPause.textContent = 'Reprendre';
       chronoEnregistrement.classList.add('en-pause');
+      afficherNiveauMicro(0);
       afficherMessageEnregistrement('En pause : rien n\'est enregistré. Appuie sur « Reprendre » pour continuer le même enregistrement.', '');
       afficherEtatPause();
       afficherAlerteMicro();
@@ -1028,7 +1079,7 @@
       if (!tableMixage || !enregistreurAudio || enregistreurAudio.state !== 'recording' || pauseEnPreparation) return;
       if (document.visibilityState !== 'visible') return;
       var sansMesure = !analyseMicro || !analyseMicro.active;
-      if (microSembleMuet(auRetour ? 0 : DUREE_MIN_PASSAGE_MUET) || (auRetour && sansMesure)) relancerMicro();
+      if (microSembleMuet(auRetour ? 0 : DUREE_MIN_COUPURE_A_L_ECRAN) || (auRetour && sansMesure)) relancerMicro();
     }
 
     // Appelée par le chrono (4 fois par seconde) tant que l'appli est à l'écran.
@@ -1082,6 +1133,7 @@
 
     function recevoirMesureMicro(analyse, mesure) {
       if (analyseMicro !== analyse || !analyse.active) return;
+      if (mesure.type === 'niveau') { afficherNiveauMicro(pauseEnCours ? 0 : mesure.crete); return; }
       if (pauseEnCours) return; // pendant une pause, le silence est normal
       if (mesure.type === 'debut') {
         analyse.debutSilence = mesure.t + analyse.ecart;
@@ -1131,6 +1183,9 @@
           fin: Math.round(p.fin * 10) / 10,
           cause: cache ? 'arriere-plan' : 'micro'
         };
+      }).filter(function (p) {
+        // Appli à l'écran : un silence parfait n'est une coupure qu'au-delà de 10 s.
+        return p.cause === 'arriere-plan' || p.fin - p.debut >= DUREE_MIN_COUPURE_A_L_ECRAN;
       });
     }
 
@@ -1192,21 +1247,27 @@
     }
 
     // Bandeau rouge sous le chrono, mis à jour pendant l'enregistrement.
+    // Zone d'alerte à place fixe au-dessus du bouton : un conseil quand tout va bien, l'alerte sinon.
+    var CONSEIL_MICRO = 'Garde Transcripteur à l\'écran pendant l\'enregistrement : si tu éteins l\'écran ou passes sur une autre appli, le téléphone peut couper le micro. L\'appli te le signale si cela arrive.';
+    function montrerZoneAlerte(texte) {
+      alerteMicro.textContent = texte || CONSEIL_MICRO;
+      alerteMicro.className = 'zone-alerte ' + (texte ? 'en-alerte' : 'conseil');
+    }
+
     function afficherAlerteMicro() {
       var analyse = analyseMicro;
-      if (!analyse || !enregistreurAudio) { alerteMicro.hidden = true; return; }
+      if (!analyse || !enregistreurAudio) { montrerZoneAlerte(''); return; }
       var lignes = [];
       var maintenant = tempsEnregistrement();
-      if (document.visibilityState === 'visible') {
+      if (document.visibilityState === 'visible' && !pauseEnCours) {
         var depuis = analyse.debutSilence !== null ? analyse.debutSilence : analyse.debutCoupure;
-        if (depuis !== null && maintenant - depuis >= DUREE_MIN_PASSAGE_MUET) {
-          lignes.push('⚠ Le micro ne capte plus rien depuis ' + formaterDureePassage(maintenant - depuis) +
-            '. Vérifie qu\'aucune autre appli ne l\'utilise, ou arrête et relance l\'enregistrement.');
+        if (depuis !== null && maintenant - depuis >= DUREE_MIN_COUPURE_A_L_ECRAN) {
+          lignes.push('⚠ Le micro ne capte plus rien depuis ' + formaterDureePassage(maintenant - depuis) + ' (relance automatique).');
         }
       }
-      if (analyse.passages.length) {
-        lignes.push('⚠ Le micro n\'a rien capté : ' + decrirePassagesMuets(avecCauses(analyse, analyse.passages)) +
-          '. Ce passage sera marqué dans le texte. Garde l\'appli à l\'écran.');
+      var passagesSignales = avecCauses(analyse, analyse.passages);
+      if (passagesSignales.length) {
+        lignes.push('⚠ Micro coupé : ' + decrirePassagesMuets(passagesSignales) + '. Marqué dans le texte.');
       }
       var derniereRelance = analyse.relances[analyse.relances.length - 1];
       if (derniereRelance && derniereRelance.reussie) {
@@ -1218,15 +1279,15 @@
         lignes.push('⚠ Appli cachée ' + decrirePeriodesNonVerifiees(analyse.nonVerifies) +
           ' : le micro a pu être coupé ou mis en pause pendant ce temps. Réécoute ce passage.');
       }
-      alerteMicro.textContent = lignes.join(' ');
-      alerteMicro.hidden = !lignes.length;
+      montrerZoneAlerte(lignes.join(' '));
     }
 
     // Fin de l'enregistrement : clôt les mesures et renvoie le bilan.
     function terminerAnalyseMicro() {
       var analyse = analyseMicro;
       analyseMicro = null;
-      alerteMicro.hidden = true;
+      montrerZoneAlerte('');
+      afficherNiveauMicro(null);
       fermerNotificationMicro();
       if (!analyse) return { passages: [], nonVerifies: [] };
       var maintenant = tempsEnregistrement();
@@ -1286,7 +1347,9 @@
       relacherAntiVeille('enregistrement');
       var interrompu = !arretDemandeParUtilisateur;
       if (pauseEnCours) terminerPause(false);
-      boutonPause.hidden = true;
+      boutonPause.classList.remove('visible');
+      boutonPause.disabled = true;
+      niveauMicro.classList.remove('visible');
       etatPause.hidden = true;
       chronoEnregistrement.classList.remove('en-pause');
       var bilanMicro = terminerAnalyseMicro();
@@ -1532,6 +1595,7 @@
     var DOUTE_PAROLE_AMBIGUE = 0.4;     // probabilité « pas de parole » au-delà de laquelle une phrase ambiguë est retirée
     var DOUTE_PAROLE_FORT = 0.6;        // avec une faible confiance, n'importe quelle phrase est retirée
     var CONFIANCE_FAIBLE = -1;
+    var DOUTE_DANS_PASSAGE_MUET = 0.3;  // dans un passage sans son, une phrase n'est retirée que si Whisper en doute
 
     // Minuscules, sans accents ni ponctuation : « Sous-titrage Société Radio-Canada » -> « sous titrage societe radio canada ».
     function normaliserPhrase(texte) {
@@ -1581,7 +1645,11 @@
         var fin = decalage + (typeof segment.end === 'number' ? segment.end : (segment.start || 0));
         var doute = segment.no_speech_prob;
         if (estPhraseInventee(texte, doute)) return;
-        if (dureeDansPassagesMuets(passages, debut, fin) > 0.5 * Math.max(fin - debut, 0.01)) return;
+        // Dans un passage sans son, on ne retire que ce dont Whisper doute lui-même :
+        // une phrase dite avec assurance est gardée, même si la détection s'est trompée.
+        var douteux = (typeof doute === 'number' && doute >= DOUTE_DANS_PASSAGE_MUET) ||
+          (typeof segment.avg_logprob === 'number' && segment.avg_logprob < CONFIANCE_FAIBLE);
+        if (douteux && dureeDansPassagesMuets(passages, debut, fin) > 0.5 * Math.max(fin - debut, 0.01)) return;
         if (doute > DOUTE_PAROLE_FORT && segment.avg_logprob < CONFIANCE_FAIBLE) return;
         elements.push({ temps: debut, texte: texte });
       });
