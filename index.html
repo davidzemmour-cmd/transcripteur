@@ -547,6 +547,7 @@
     function mettreAJourChrono() {
       var secondes = (Date.now() - debutEnregistrement) / 1000;
       chronoEnregistrement.textContent = formaterDuree(secondes);
+      verifierMicroAEcran();
       afficherAlerteMicro();
     }
 
@@ -574,10 +575,16 @@
         // Temps de chauffe : on laisse le micro se stabiliser avant d'enregistrer.
         return new Promise(function (resoudre) { setTimeout(resoudre, DELAI_CHAUFFE_MICRO); });
       }).then(function () {
+        return preparerTableMixage(fluxMicro);
+      }).then(function (table) {
+        tableMixage = table;
         var flux = fluxMicro;
+        // L'enregistreur enregistre la table de mixage (si possible) : le micro peut alors être
+        // remplacé par un neuf pendant l'enregistrement, sans l'arrêter.
+        var fluxEnregistre = table ? table.sortie.stream : flux;
         morceauxAudio = [];
         var format = choisirFormatAudio();
-        enregistreurAudio = format ? new MediaRecorder(flux, { mimeType: format }) : new MediaRecorder(flux);
+        enregistreurAudio = format ? new MediaRecorder(fluxEnregistre, { mimeType: format }) : new MediaRecorder(fluxEnregistre);
 
         enregistreurAudio.addEventListener('dataavailable', function (evenement) {
           if (evenement.data && evenement.data.size > 0) {
@@ -590,7 +597,7 @@
 
         arretDemandeParUtilisateur = false;
         passagesMuetsDernierEnregistrement = [];
-        demarrerAnalyseMicro(flux);
+        demarrerAnalyseMicro(flux, table);
         enregistreurAudio.start(1000); // un morceau par seconde
         debutEnregistrement = Date.now();
         dernierSonRecuA = debutEnregistrement;
@@ -611,6 +618,7 @@
           fluxMicro.getTracks().forEach(function (piste) { piste.stop(); });
           fluxMicro = null;
         }
+        fermerTableMixage();
         if (erreur && (erreur.name === 'NotAllowedError' || erreur.name === 'SecurityError')) {
           afficherMessageEnregistrement('Accès au micro refusé. Autorise le micro pour ce site dans les réglages du navigateur.', 'erreur');
         } else if (erreur && erreur.name === 'NotFoundError') {
@@ -695,7 +703,7 @@
     }
 
     // Lance la mesure du son et la surveillance du micro pour un nouvel enregistrement.
-    function demarrerAnalyseMicro(flux) {
+    function demarrerAnalyseMicro(flux, table) {
       var analyse = {
         passages: [],          // [{ debut, fin }] en secondes d'enregistrement
         masquages: [],         // périodes où l'appli était cachée (écran éteint, autre appli)
@@ -705,35 +713,31 @@
         debutSilence: null,    // silence parfait en cours
         debutCoupure: null,    // micro signalé « coupé » par le téléphone
         contexte: null,
+        contextePropre: false, // vrai si la mesure a son propre contexte audio (pas de table de mixage)
         ecart: 0,              // temps d'enregistrement - horloge de la mesure
-        active: false
+        active: false,
+        relances: []           // relances du micro : [{ t, reussie, erreur }]
       };
       analyseMicro = analyse;
       alerteMicro.hidden = true;
-
-      flux.getAudioTracks().forEach(function (piste) {
-        piste.addEventListener('mute', function () {
-          if (analyseMicro === analyse && analyse.debutCoupure === null) analyse.debutCoupure = tempsEnregistrement();
-        });
-        piste.addEventListener('unmute', function () {
-          if (analyseMicro !== analyse || analyse.debutCoupure === null) return;
-          ajouterPassageMuet(analyse, analyse.debutCoupure, tempsEnregistrement());
-          analyse.debutCoupure = null;
-          afficherAlerteMicro();
-        });
-        piste.addEventListener('ended', interrompreEnregistrement); // micro définitivement repris
-      });
+      surveillerPistesMicro(analyse, flux);
 
       var Contexte = window.AudioContext || window.webkitAudioContext;
-      if (!Contexte || !window.AudioWorkletNode) return;
+      if (!window.AudioWorkletNode || (!table && !Contexte)) return;
       var contexte;
-      try { contexte = new Contexte(); } catch (erreur) { return; }
+      if (table) {
+        contexte = table.contexte;
+      } else {
+        try { contexte = new Contexte(); } catch (erreur) { return; }
+        analyse.contextePropre = true;
+      }
       analyse.contexte = contexte;
       var adresse = URL.createObjectURL(new Blob([CODE_ANALYSEUR_SILENCE], { type: 'application/javascript' }));
       contexte.audioWorklet.addModule(adresse).then(function () {
         URL.revokeObjectURL(adresse);
         if (analyseMicro !== analyse) return;
-        var source = contexte.createMediaStreamSource(flux);
+        // Avec la table de mixage, on mesure exactement ce qui est enregistré.
+        var source = table ? table.entree : contexte.createMediaStreamSource(flux);
         var noeud = new AudioWorkletNode(contexte, 'analyseur-silence', {
           numberOfOutputs: 1,
           outputChannelCount: [1],
@@ -754,6 +758,146 @@
         analyse.active = false; // la mesure n'est pas possible : seules les périodes cachées seront signalées
       });
     }
+
+    // ---------- Table de mixage et relance du micro ----------
+    // Quand Android coupe le micro (écran éteint, autre appli), il ne le rend pas au retour :
+    // l'appli continuerait de recevoir du silence jusqu'à la fin. L'enregistreur n'enregistre donc
+    // pas le micro directement, mais une « table de mixage » (contexte audio) sur laquelle le micro
+    // est branché. Au retour sur l'appli, on débranche le micro muet et on en branche un neuf :
+    // l'enregistrement continue dans le même fichier, rien de ce qui précède n'est perdu.
+    var tableMixage = null;                // { contexte, entree, sortie, source }
+    var DELAI_VERIFICATION_RETOUR = 1000;  // ms après le retour sur l'appli avant de vérifier le micro
+    var INTERVALLE_RELANCE_MICRO = 5000;   // ms entre deux tentatives de relance
+    var relanceMicroEnCours = false;
+    var derniereTentativeRelance = 0;
+
+    function preparerTableMixage(flux) {
+      var Contexte = window.AudioContext || window.webkitAudioContext;
+      if (!Contexte) return Promise.resolve(null);
+      var table;
+      try {
+        var contexte = new Contexte();
+        var entree = contexte.createGain();
+        var sortie = contexte.createMediaStreamDestination();
+        sortie.channelCount = 1; // mono, comme le micro
+        entree.connect(sortie);
+        var source = contexte.createMediaStreamSource(flux);
+        source.connect(entree);
+        table = { contexte: contexte, entree: entree, sortie: sortie, source: source };
+      } catch (erreur) {
+        return Promise.resolve(null); // le téléphone ne sait pas : enregistrement direct du micro
+      }
+      var attente = new Promise(function (resoudre) { setTimeout(resoudre, 1000); });
+      return Promise.race([table.contexte.resume(), attente]).catch(function () {}).then(function () {
+        if (table.contexte.state === 'running') return table;
+        table.contexte.close().catch(function () {});
+        return null;
+      });
+    }
+
+    // Relance la table de mixage si Android l'a mise en pause.
+    function reprendreTableMixage() {
+      var table = tableMixage;
+      if (!table || table.contexte.state === 'running' || table.contexte.state === 'closed') return Promise.resolve();
+      return table.contexte.resume().catch(function () {});
+    }
+
+    function fermerTableMixage() {
+      var table = tableMixage;
+      tableMixage = null;
+      if (!table) return;
+      try { if (table.source) table.source.disconnect(); } catch (erreur) {}
+      table.contexte.close().catch(function () {});
+    }
+
+    // Suit les signaux du téléphone sur le micro (coupé, rendu, arrêté).
+    function surveillerPistesMicro(analyse, flux) {
+      flux.getAudioTracks().forEach(function (piste) {
+        var estActuelle = function () { return analyseMicro === analyse && fluxMicro === flux; };
+        piste.addEventListener('mute', function () {
+          if (estActuelle() && analyse.debutCoupure === null) analyse.debutCoupure = tempsEnregistrement();
+        });
+        piste.addEventListener('unmute', function () {
+          if (!estActuelle() || analyse.debutCoupure === null) return;
+          ajouterPassageMuet(analyse, analyse.debutCoupure, tempsEnregistrement());
+          analyse.debutCoupure = null;
+          afficherAlerteMicro();
+        });
+        piste.addEventListener('ended', function () {
+          if (!estActuelle()) return;
+          if (tableMixage) relancerMicro(); // micro repris par le téléphone : on en demande un neuf
+          else interrompreEnregistrement();
+        });
+      });
+    }
+
+    // Le micro est-il muet ? (piste coupée ou arrêtée, ou silence parfait en cours)
+    function microSembleMuet(dureeMinSilence) {
+      var analyse = analyseMicro;
+      if (!fluxMicro || !analyse) return false;
+      var pisteCoupee = fluxMicro.getAudioTracks().some(function (piste) {
+        return piste.readyState === 'ended' || piste.muted;
+      });
+      if (pisteCoupee) return true;
+      return analyse.debutSilence !== null && tempsEnregistrement() - analyse.debutSilence >= dureeMinSilence;
+    }
+
+    // auRetour : vrai juste après le retour sur l'appli (on relance au moindre doute).
+    function relancerMicroSiMuet(auRetour) {
+      if (!tableMixage || !enregistreurAudio || enregistreurAudio.state === 'inactive') return;
+      if (document.visibilityState !== 'visible') return;
+      var sansMesure = !analyseMicro || !analyseMicro.active;
+      if (microSembleMuet(auRetour ? 0 : DUREE_MIN_PASSAGE_MUET) || (auRetour && sansMesure)) relancerMicro();
+    }
+
+    // Appelée par le chrono (4 fois par seconde) tant que l'appli est à l'écran.
+    function verifierMicroAEcran() {
+      if (!tableMixage || document.visibilityState !== 'visible') return;
+      reprendreTableMixage();
+      if (Date.now() - derniereTentativeRelance >= INTERVALLE_RELANCE_MICRO) relancerMicroSiMuet(false);
+    }
+
+    // Débranche le micro muet et en branche un neuf, sans arrêter l'enregistrement.
+    function relancerMicro() {
+      var table = tableMixage;
+      var analyse = analyseMicro;
+      if (!table || relanceMicroEnCours) return;
+      relanceMicroEnCours = true;
+      derniereTentativeRelance = Date.now();
+      // Libère d'abord l'ancien micro : certains téléphones n'en ouvrent qu'un à la fois.
+      try { if (table.source) table.source.disconnect(); } catch (erreur) {}
+      table.source = null;
+      if (fluxMicro) fluxMicro.getTracks().forEach(function (piste) { piste.stop(); });
+
+      reprendreTableMixage().then(function () {
+        return navigator.mediaDevices.getUserMedia({ audio: true });
+      }).then(function (flux) {
+        relanceMicroEnCours = false;
+        if (tableMixage !== table || !enregistreurAudio) {
+          flux.getTracks().forEach(function (piste) { piste.stop(); });
+          return;
+        }
+        fluxMicro = flux;
+        table.source = table.contexte.createMediaStreamSource(flux);
+        table.source.connect(table.entree);
+        if (analyse && analyseMicro === analyse) {
+          if (analyse.debutCoupure !== null) { // l'ancien micro ne dira jamais qu'il est rendu
+            ajouterPassageMuet(analyse, analyse.debutCoupure, tempsEnregistrement());
+            analyse.debutCoupure = null;
+          }
+          surveillerPistesMicro(analyse, flux);
+          analyse.relances.push({ t: tempsEnregistrement(), reussie: true });
+        }
+        afficherAlerteMicro();
+      }).catch(function (erreur) {
+        relanceMicroEnCours = false;
+        if (analyse && analyseMicro === analyse) {
+          analyse.relances.push({ t: tempsEnregistrement(), reussie: false, erreur: (erreur && erreur.name) || 'erreur inconnue' });
+        }
+        afficherAlerteMicro();
+      });
+    }
+
 
     function recevoirMesureMicro(analyse, mesure) {
       if (analyseMicro !== analyse || !analyse.active) return;
@@ -880,9 +1024,15 @@
         lignes.push('⚠ Le micro n\'a rien capté : ' + decrirePassagesMuets(avecCauses(analyse, analyse.passages)) +
           '. Ce passage sera marqué dans le texte. Garde l\'appli à l\'écran.');
       }
+      var derniereRelance = analyse.relances[analyse.relances.length - 1];
+      if (derniereRelance && derniereRelance.reussie) {
+        lignes.push('Micro relancé à ' + formaterDuree(derniereRelance.t) + '.');
+      } else if (derniereRelance) {
+        lignes.push('⚠ Impossible de relancer le micro (' + derniereRelance.erreur + ') : arrête puis relance l\'enregistrement.');
+      }
       if (analyse.nonVerifies.length) {
         lignes.push('⚠ Appli cachée ' + decrirePeriodesNonVerifiees(analyse.nonVerifies) +
-          ' : le micro a pu être coupé pendant ce temps. Réécoute ce passage.');
+          ' : le micro a pu être coupé ou mis en pause pendant ce temps. Réécoute ce passage.');
       }
       alerteMicro.textContent = lignes.join(' ');
       alerteMicro.hidden = !lignes.length;
@@ -903,7 +1053,7 @@
         analyse.masquages.push({ debut: analyse.masqueDepuis, fin: maintenant });
         analyse.masqueDepuis = null;
       }
-      if (analyse.contexte) analyse.contexte.close().catch(function () {});
+      if (analyse.contexte && analyse.contextePropre) analyse.contexte.close().catch(function () {});
       return { passages: passages, nonVerifies: analyse.nonVerifies };
     }
 
@@ -917,7 +1067,7 @@
       }
       if (bilan.nonVerifies.length) {
         phrases.push('⚠ l\'appli a été cachée ' + decrirePeriodesNonVerifiees(bilan.nonVerifies) +
-          ' : le micro a pu être coupé, réécoute ce passage.');
+          ' : le micro a pu être coupé ou mis en pause, réécoute ce passage.');
       }
       return phrases.join(' ');
     }
@@ -932,8 +1082,15 @@
     document.addEventListener('visibilitychange', function () {
       noterVisibilitePendantEnregistrement();
       if (document.visibilityState !== 'visible' || !fluxMicro || !enregistreurAudio) return;
+      if (enregistreurAudio.state === 'inactive') { interrompreEnregistrement(); return; }
       var microCoupe = fluxMicro.getAudioTracks().some(function (piste) { return piste.readyState === 'ended'; });
-      if (microCoupe || enregistreurAudio.state === 'inactive') interrompreEnregistrement();
+      if (tableMixage) {
+        // Relance d'abord la table de mixage si Android l'a mise en pause, puis vérifie le micro.
+        reprendreTableMixage();
+        setTimeout(function () { relancerMicroSiMuet(true); }, DELAI_VERIFICATION_RETOUR);
+      } else if (microCoupe) {
+        interrompreEnregistrement();
+      }
     });
 
     // Appelée quand l'enregistreur s'arrête : assemble le son et prépare la réécoute.
@@ -953,6 +1110,7 @@
         fluxMicro.getTracks().forEach(function (piste) { piste.stop(); });
         fluxMicro = null;
       }
+      fermerTableMixage();
       var type = (enregistreurAudio && enregistreurAudio.mimeType) || 'audio/webm';
       audioEnregistre = new Blob(morceauxAudio, { type: type });
       enregistreurAudio = null;
