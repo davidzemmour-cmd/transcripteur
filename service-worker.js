@@ -3,8 +3,11 @@
 // Stratégie « réseau d'abord » : on prend la version en ligne si possible (les mises à jour
 // arrivent donc toutes seules), et la copie sur le téléphone seulement si le réseau ne répond pas.
 // Les appels à Groq (autre site) ne passent jamais par ici.
+// Il reçoit aussi les fichiers partagés depuis une autre appli (« Partager vers Transcripteur », Android).
 
-var VERSION_CACHE = 'transcripteur-v1';
+var VERSION_CACHE = 'transcripteur-v2';
+var CACHE_PARTAGE = 'transcripteur-partage';                  // le fichier partagé en attente (jamais effacé par une mise à jour)
+var ADRESSE_FICHIER_PARTAGE = './fichier-partage-en-attente';
 var DELAI_MAX_RESEAU = 4000; // ms : au-delà, on utilise la copie sur le téléphone
 var FICHIERS_APPLI = [
   './',
@@ -28,7 +31,7 @@ self.addEventListener('install', function (evenement) {
 self.addEventListener('activate', function (evenement) {
   evenement.waitUntil(
     caches.keys().then(function (noms) {
-      return Promise.all(noms.filter(function (nom) { return nom !== VERSION_CACHE; })
+      return Promise.all(noms.filter(function (nom) { return nom !== VERSION_CACHE && nom !== CACHE_PARTAGE; })
         .map(function (nom) { return caches.delete(nom); }));
     }).then(function () { return self.clients.claim(); })
   );
@@ -51,8 +54,34 @@ function chercherSurLeReseau(requete) {
   });
 }
 
+// Reçoit un fichier partagé : le range sur le téléphone, puis ouvre l'appli sur l'écran Importer.
+// (GitHub Pages n'a pas de serveur : c'est le service worker qui joue ce rôle.)
+function recevoirPartage(requete) {
+  var adresseAppli = function (etat) { return new URL('./?partage=' + etat, self.registration.scope).href; };
+  return requete.formData().then(function (formulaire) {
+    var fichiers = formulaire.getAll('fichiers').filter(function (f) { return f && typeof f !== 'string' && f.size > 0; });
+    if (!fichiers.length) return Response.redirect(adresseAppli('vide'), 303);
+    var fichier = fichiers[0];
+    return caches.open(CACHE_PARTAGE).then(function (cache) {
+      return cache.put(ADRESSE_FICHIER_PARTAGE, new Response(fichier, {
+        headers: {
+          'Content-Type': fichier.type || 'application/octet-stream',
+          'X-Nom-Fichier': encodeURIComponent(fichier.name || 'fichier-partage'),
+          'X-Nombre-Fichiers': String(fichiers.length)
+        }
+      }));
+    }).then(function () { return Response.redirect(adresseAppli('1'), 303); });
+  }).catch(function () {
+    return Response.redirect(adresseAppli('erreur'), 303);
+  });
+}
+
 self.addEventListener('fetch', function (evenement) {
   var requete = evenement.request;
+  if (requete.method === 'POST' && /\/partage-recu$/.test(new URL(requete.url).pathname)) {
+    evenement.respondWith(recevoirPartage(requete));
+    return;
+  }
   if (requete.method !== 'GET') return;
   if (new URL(requete.url).origin !== self.location.origin) return;
 
