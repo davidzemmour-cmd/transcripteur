@@ -181,6 +181,10 @@
       overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
       overflow-wrap: anywhere;
     }
+    .etiquette-alerte {
+      font-size: 12px; font-weight: 600; padding: 2px 6px;
+      background: #fdecea; color: #a12622; border: 1px solid #f1b0ab;
+    }
     .etiquette-statut {
       font-size: 12px; font-weight: 600; padding: 2px 6px;
       background: #fff3e0; color: #8a4b00; border: 1px solid #f0c890;
@@ -372,6 +376,9 @@
         <input type="checkbox" id="case-notification-micro">
         <span>M'avertir par une notification (avec vibration) si l'écran s'éteint ou si je quitte l'appli pendant un enregistrement.</span>
       </label>
+      <div class="groupe-boutons">
+        <button type="button" id="bouton-tester-notification" class="bouton-secondaire">Tester la notification</button>
+      </div>
       <p id="message-reglages-ecran" class="message" role="status"></p>
 
       <label class="etiquette">Historique</label>
@@ -636,6 +643,8 @@
     // un silence parfait de plus de 2 s veut donc dire « micro coupé ». Le son est mesuré en continu
     // par un petit programme qui tourne à côté de la page (AudioWorklet), même quand elle est cachée.
     var DUREE_MIN_PASSAGE_MUET = 2;       // s : en dessous, un silence parfait n'est pas signalé
+    var DUREE_SON_FIN_COUPURE = 0.5;      // s de vrai son nécessaires pour terminer une coupure
+    var ECART_MAX_FUSION_PASSAGES = 5;    // s : deux coupures plus proches sont comptées comme une seule
     var SEUIL_SILENCE_PARFAIT = 0.00001;  // amplitude sous laquelle le son est considéré comme nul
     var analyseMicro = null;              // mesures de l'enregistrement en cours
     var alerteMicro = document.getElementById('alerte-micro');
@@ -647,6 +656,7 @@
       '    this.seuil = options.processorOptions.seuil;',
       '    this.enSilence = false;',
       '    this.debut = 0;',
+      '    this.sonDepuis = null;',
       '  }',
       '  process(entrees) {',
       '    var canaux = entrees[0] || [];',
@@ -657,13 +667,21 @@
       '        if (donnees[i] > this.seuil || donnees[i] < -this.seuil) { silence = false; break; }',
       '      }',
       '    }',
-      '    if (silence && !this.enSilence) {',
-      '      this.enSilence = true;',
-      '      this.debut = currentTime;',
-      '      this.port.postMessage({ type: "debut", t: currentTime });',
-      '    } else if (!silence && this.enSilence) {',
-      '      this.enSilence = false;',
-      '      this.port.postMessage({ type: "fin", debut: this.debut, fin: currentTime });',
+      '    if (silence) {',
+      '      this.sonDepuis = null;',
+      '      if (!this.enSilence) {',
+      '        this.enSilence = true;',
+      '        this.debut = currentTime;',
+      '        this.port.postMessage({ type: "debut", t: currentTime });',
+      '      }',
+      '    } else if (this.enSilence) {',
+      '      // Un bref bout de son ne met pas fin à la coupure : il faut du son pendant ' + DUREE_SON_FIN_COUPURE + ' s.',
+      '      if (this.sonDepuis === null) this.sonDepuis = currentTime;',
+      '      if (currentTime - this.sonDepuis >= ' + DUREE_SON_FIN_COUPURE + ') {',
+      '        this.enSilence = false;',
+      '        this.port.postMessage({ type: "fin", debut: this.debut, fin: this.sonDepuis });',
+      '        this.sonDepuis = null;',
+      '      }',
       '    }',
       '    return true;',
       '  }',
@@ -756,17 +774,29 @@
       var fusion = [];
       liste.forEach(function (p) {
         var dernier = fusion[fusion.length - 1];
-        if (dernier && p.debut <= dernier.fin + 0.5) dernier.fin = Math.max(dernier.fin, p.fin);
+        if (dernier && p.debut <= dernier.fin + ECART_MAX_FUSION_PASSAGES) dernier.fin = Math.max(dernier.fin, p.fin);
         else fusion.push({ debut: p.debut, fin: p.fin });
       });
       analyse.passages = fusion;
     }
 
     // Cause probable : l'appli était cachée (écran éteint, autre appli) ou non.
+    // Une seule extinction d'écran (ou un seul passage sur une autre appli) = une seule coupure,
+    // même si le son est brièvement revenu au milieu.
     function avecCauses(analyse, passages) {
       var masquages = analyse.masquages.slice();
       if (analyse.masqueDepuis !== null) masquages.push({ debut: analyse.masqueDepuis, fin: Infinity });
-      return passages.map(function (p) {
+      var touche = function (m, p) { return m.debut < p.fin && m.fin > p.debut; };
+      var regroupes = [];
+      passages.forEach(function (p) {
+        var dernier = regroupes[regroupes.length - 1];
+        if (dernier && masquages.some(function (m) { return touche(m, dernier) && touche(m, p); })) {
+          dernier.fin = Math.max(dernier.fin, p.fin);
+        } else {
+          regroupes.push({ debut: p.debut, fin: p.fin });
+        }
+      });
+      return regroupes.map(function (p) {
         var cache = masquages.some(function (m) { return m.debut < p.fin && m.fin > p.debut; });
         return {
           debut: Math.round(p.debut * 10) / 10,
@@ -1316,18 +1346,31 @@
       return souhaitee && notificationsPossibles() && Notification.permission === 'granted';
     }
 
+    // Inscription du service worker, gardée sous la main : au moment où l'écran s'éteint,
+    // Android met la page en pause presque aussitôt, il n'y a plus le temps d'attendre.
+    var inscriptionServiceWorker = null;
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.ready.then(function (inscription) { inscriptionServiceWorker = inscription; }).catch(function () {});
+    }
+
+    // Confie la notification au service worker, qui continue de tourner quand la page est en pause.
+    function envoyerNotification(titre, corps) {
+      var demande = { type: 'montrer-notification', titre: titre, corps: corps, etiquette: ETIQUETTE_NOTIFICATION_MICRO };
+      if (navigator.serviceWorker && navigator.serviceWorker.controller) {
+        navigator.serviceWorker.controller.postMessage(demande);
+        return true;
+      }
+      if (inscriptionServiceWorker && inscriptionServiceWorker.active) {
+        inscriptionServiceWorker.active.postMessage(demande);
+        return true;
+      }
+      return false;
+    }
+
     function montrerNotificationMicro() {
       if (!notificationMicroSouhaitee()) return;
-      navigator.serviceWorker.ready.then(function (inscription) {
-        return inscription.showNotification('Enregistrement en cours', {
-          body: 'Reviens sur Transcripteur : tant que l\'appli n\'est pas à l\'écran, le téléphone peut couper le micro.',
-          tag: ETIQUETTE_NOTIFICATION_MICRO,
-          renotify: true,
-          requireInteraction: true,
-          vibrate: [300, 150, 300],
-          icon: 'icones/icone-192.png'
-        });
-      }).catch(function () {});
+      envoyerNotification('Enregistrement en cours',
+        'Reviens sur Transcripteur : tant que l\'appli n\'est pas à l\'écran, le téléphone coupe le micro.');
     }
 
     function fermerNotificationMicro() {
@@ -1338,6 +1381,25 @@
         notifications.forEach(function (n) { n.close(); });
       }).catch(function () {});
     }
+
+    // Bouton « Tester la notification » : vérifie tout de suite qu'Android l'affiche.
+    document.getElementById('bouton-tester-notification').addEventListener('click', function () {
+      if (!notificationsPossibles()) {
+        afficherMessageDans(messageReglagesEcran, 'Ce navigateur ne permet pas les notifications.', 'erreur');
+        return;
+      }
+      Notification.requestPermission().then(function (permission) {
+        if (permission !== 'granted') {
+          afficherMessageDans(messageReglagesEcran, 'Notifications refusées. Autorise-les pour Transcripteur dans les réglages du téléphone (Applis > Transcripteur > Notifications).', 'erreur');
+          return;
+        }
+        if (!envoyerNotification('Test de Transcripteur', 'Si tu vois ce message (et sens une vibration), la notification fonctionne.')) {
+          afficherMessageDans(messageReglagesEcran, 'L\'appli n\'est pas encore prête. Ferme-la, rouvre-la, puis réessaie.', 'erreur');
+          return;
+        }
+        afficherMessageDans(messageReglagesEcran, 'Notification envoyée. Si rien n\'apparaît en haut de l\'écran, ouvre les réglages du téléphone : Applis > Transcripteur > Notifications, et active-les (avec le son ou la vibration).', 'succes');
+      });
+    });
 
     caseNotificationMicro.checked = notificationMicroSouhaitee();
     caseNotificationMicro.addEventListener('change', function () {
@@ -2577,6 +2639,12 @@
         span.textContent = texte;
         entete.appendChild(span);
       });
+      if (entree.passagesMuets && entree.passagesMuets.length) {
+        var etiquetteMicro = document.createElement('span');
+        etiquetteMicro.className = 'etiquette-alerte';
+        etiquetteMicro.textContent = '⚠ micro coupé';
+        entete.appendChild(etiquetteMicro);
+      }
       if (entree.statut !== 'transcrit') {
         var etiquette = document.createElement('span');
         etiquette.className = 'etiquette-statut';
