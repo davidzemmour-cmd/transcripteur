@@ -141,6 +141,9 @@
     /* Cadre Résumé, sous la transcription */
     .zone-resume { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--couleur-bordure); }
     .zone-resume .infos { margin: 4px 0 0; }
+    .tranches-resume { margin-top: 12px; font-size: 14px; }
+    .tranches-resume summary { cursor: pointer; color: var(--couleur-accent); padding: 6px 0; }
+    .texte-tranches { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; color: var(--couleur-texte-discret); margin-top: 8px; }
     .etiquette-resume {
       font-size: 12px; font-weight: 600; padding: 2px 6px;
       background: #e8f1fb; color: #1d4f86; border: 1px solid #b5cfee;
@@ -311,6 +314,7 @@
             <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
             <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
           </div>
+          <details id="tranches-resume" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume" class="texte-tranches"></div></details>
           <button type="button" id="bouton-refaire-resume" class="bouton-secondaire" hidden>Refaire le résumé</button>
         </div>
       </div>
@@ -352,6 +356,7 @@
             <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
             <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
           </div>
+          <details id="tranches-resume-import" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume-import" class="texte-tranches"></div></details>
           <button type="button" id="bouton-refaire-resume-import" class="bouton-secondaire" hidden>Refaire le résumé</button>
         </div>
       </div>
@@ -404,6 +409,7 @@
               <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
               <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
             </div>
+            <details id="tranches-resume-historique" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume-historique" class="texte-tranches"></div></details>
             <button type="button" id="bouton-refaire-resume-historique" class="bouton-secondaire" hidden>Refaire le résumé</button>
           </div>
         </div>
@@ -1597,7 +1603,7 @@
         texteTranscription.textContent = texte;
         if (promesseEntreeEnregistrement) {
           promesseEntreeEnregistrement.then(function (id) {
-            if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null });
+            if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null, resumeEnCours: null });
           }).catch(function () {});
         }
       }).catch(function (erreur) {
@@ -2706,7 +2712,7 @@
       var fichier = fichierImporte;
       if (entreeImport && entreeImport.fichier === fichier) {
         entreeImport.promesse.then(function (id) {
-          if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null });
+          if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null, resumeEnCours: null });
         }).catch(function () {});
         return;
       }
@@ -2865,40 +2871,165 @@
     brancherActionsTranscription('actions-transcription-historique', document.getElementById('texte-transcription-historique'),
       function () { return entreeDetail ? sourceDepuisEntree(entreeDetail) : null; });
 
-    // ---------- Résumé d'un texte court (modèle de langage de Groq) ----------
+    // ---------- Résumé (modèle de langage de Groq) ----------
     // Seul le texte de la transcription est envoyé, avec la même clé que pour Whisper.
-    // Le résumé est rangé dans la même entrée de l'historique ({ texte, date, modele }).
+    // Texte court : un seul appel. Texte long : chaque morceau est résumé à part (résumés intermédiaires),
+    // puis une synthèse finale les assemble. Le résumé est rangé dans l'entrée de l'historique.
     var URL_API_CHAT = 'https://api.groq.com/openai/v1/chat/completions';
     var MODELE_RESUME = 'openai/gpt-oss-120b';
     var MODELE_RESUME_SECOURS = 'openai/gpt-oss-20b';   // si le premier est indisponible ou à court de quota
-    var LONGUEUR_MAX_RESUME_SIMPLE = 15000;  // caractères : consignes + texte + réponse tiennent sous 8000 jetons/min
+    var LONGUEUR_MAX_RESUME_SIMPLE = 15000;  // caractères : au-delà, résumé long (morceaux + synthèse)
+    var LONGUEUR_MAX_RESUME_LONG = 216000;   // caractères : environ 4 h de parole
+    var TAILLE_MORCEAU_RESUME = 11000;       // caractères par morceau (12 à 13 min de parole, environ 3 000 jetons)
+    var MORCEAUX_MAX_SYNTHESE_DIRECTE = 10;  // au-delà (environ 2 h), synthèse en deux paliers
+    var MORCEAUX_PAR_GROUPE = 5;             // premier palier : un résumé par groupe de 5 morceaux (environ 1 h)
     var CARACTERES_PAR_MINUTE_PAROLE = 900;  // pour estimer la durée d'un texte dont on ne connaît pas la durée
-    var JETONS_MAX_REPONSE_RESUME = 2000;    // réflexion (courte) + résumé de 300 mots au plus
+    var CARACTERES_PAR_JETON = 3.5;          // estimation prudente pour le français
+    var JETONS_MAX_REPONSE_RESUME = 2000;    // résumé simple et synthèse finale (réflexion courte + texte)
+    var JETONS_MAX_REPONSE_MORCEAU = 1200;   // résumé intermédiaire (200 mots au plus)
+    var ATTENTE_MAX_AUTOMATIQUE = 120;       // s : au-delà, ce n'est plus la limite par minute mais celle du jour
 
-    var CONSIGNES_RESUME = [
-      'Tu résumes, en français, la transcription automatique d\'un enregistrement (souvent une réunion).',
-      '',
+    var CONSIGNES_COMMUNES = [
       'Règles :',
       '1. Sois fidèle : n\'invente rien, n\'interprète pas, n\'ajoute aucune information absente du texte.',
       '2. Garde exactement comme ils ont été dits les chiffres, les dates, les noms et les décisions.',
       '3. La transcription n\'indique pas qui parle. N\'attribue un propos, une décision ou une action à une personne que si son nom est dit explicitement dans le texte ; sinon, écris « responsable non précisé ». Ne devine jamais qui a dit quoi.',
       '4. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
       '5. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
-      '6. Longueur : environ 10 % du texte, 300 mots au maximum.',
-      '7. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».',
-      '',
+      '6. Une recommandation, une proposition, un conseil ou un avis d\'un orateur n\'est pas une décision : rapporte-le comme tel (« recommande de… », « propose de… »), sans le présenter comme décidé.',
+      '7. Ne crée jamais de section vide : une section n\'apparaît que si le texte contient de quoi la remplir. En particulier, pas de section « Décisions et actions » s\'il n\'y a ni décision ni action (une conférence n\'en contient souvent aucune).',
+      '8. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».'
+    ].join('\n');
+
+    var STRUCTURE_RESUME = [
       'Structure :',
       '- d\'abord 2 ou 3 phrases de vue d\'ensemble ;',
       '- puis une ligne « Points clés : » suivie des points clés en liste ;',
-      '- puis, seulement s\'il y en a, une ligne « Décisions et actions : » suivie de la liste ; pour chaque action, indique qui en est responsable (ou « responsable non précisé ») et l\'échéance si elle est dite.'
+      '- puis, seulement s\'il y en a, une ligne « Décisions et actions : » suivie de la liste ; pour chaque action, indique qui en est responsable (ou « responsable non précisé ») et l\'échéance si elle est dite ;',
+      '- puis, seulement s\'il y en a, une ligne « Recommandations : » suivie de la liste ;',
+      '- puis, seulement s\'il y en a, une ligne « Questions restées ouvertes : » suivie de la liste.'
+    ].join('\n');
+
+    var CONSIGNES_RESUME = [
+      'Tu résumes, en français, la transcription automatique d\'un enregistrement (une réunion, une conférence, un échange…).',
+      '',
+      CONSIGNES_COMMUNES,
+      '9. Longueur : environ 10 % du texte, 300 mots au maximum.',
+      '',
+      STRUCTURE_RESUME
+    ].join('\n');
+
+    var RUBRIQUES_INTERMEDIAIRES = [
+      'Rubriques possibles, dans cet ordre, chacune seulement s\'il y a de quoi la remplir :',
+      'Sujets abordés ; Faits et chiffres ; Décisions ; Actions (quoi, qui — seulement si son nom est dit, sinon « responsable non précisé » —, échéance si elle est dite) ; Recommandations et propositions ; Questions en suspens ; Passages confus.',
+      'Écris chaque rubrique sur une ligne (par exemple « Décisions : ») suivie de sa liste. Chaque élément de liste commence par sa minute approximative entre crochets, par exemple « - [~min 23] … », estimée d\'après les minutes de début et de fin indiquées.'
+    ].join('\n');
+
+    var CONSIGNES_MORCEAU = [
+      'Tu prépares, en français, le résumé intermédiaire d\'un morceau d\'une longue transcription automatique (réunion, conférence…). Ces notes serviront ensuite à écrire le résumé final.',
+      'Le morceau peut commencer ou finir au milieu d\'un échange : ne conclus rien sur ce qui n\'est pas dans le morceau.',
+      '',
+      CONSIGNES_COMMUNES,
+      '9. Longueur : 200 mots au maximum.',
+      '',
+      RUBRIQUES_INTERMEDIAIRES
+    ].join('\n');
+
+    var REGLES_ASSEMBLAGE = [
+      'Règles d\'assemblage :',
+      'A. N\'utilise que ce qui figure dans les résumés intermédiaires : n\'ajoute rien.',
+      'B. Fusionne les points qui reviennent dans plusieurs morceaux : chacun ne doit apparaître qu\'une fois.',
+      'C. Si une décision, un chiffre, une date ou une échéance change au cours de l\'enregistrement, la version la plus tardive (minute la plus grande) est la version finale ; mentionne l\'ancienne entre parenthèses, par exemple « livraison le 12 mars (d\'abord prévue le 5 mars) ».',
+      'D. Une question en suspens dans un morceau mais tranchée plus loin n\'est plus une question ouverte : elle devient une décision.',
+      'E. Garde une personne comme auteur ou responsable d\'un point seulement si un résumé intermédiaire la nomme explicitement pour ce point précis. Ne déduis jamais une attribution à partir d\'un autre point ou d\'un autre morceau ; sinon, écris « responsable non précisé ».',
+      'F. Une recommandation reste une recommandation, même si elle revient plusieurs fois.'
+    ].join('\n');
+
+    function consignesSynthese(motsMax) {
+      return [
+        'Tu écris, en français, le résumé final d\'une longue transcription automatique (réunion, conférence…), à partir des résumés intermédiaires de ses morceaux, donnés dans l\'ordre chronologique.',
+        '',
+        CONSIGNES_COMMUNES,
+        '9. Longueur : ' + motsMax + ' mots au maximum. Ne recopie pas les minutes « [~min …] ».',
+        '',
+        REGLES_ASSEMBLAGE,
+        '',
+        STRUCTURE_RESUME
+      ].join('\n');
+    }
+
+    var CONSIGNES_GROUPE = [
+      'Tu fusionnes, en français, les résumés intermédiaires consécutifs d\'une partie d\'une longue transcription automatique en un seul résumé intermédiaire. Il servira ensuite, avec les autres parties, à écrire le résumé final.',
+      '',
+      CONSIGNES_COMMUNES,
+      '9. Longueur : 300 mots au maximum.',
+      '',
+      REGLES_ASSEMBLAGE,
+      '',
+      RUBRIQUES_INTERMEDIAIRES.replace('estimée d\'après les minutes de début et de fin indiquées', 'reprise des résumés intermédiaires')
     ].join('\n');
 
     function nomCourtModele(modele) { return (modele || '').replace(/^openai\//, ''); }
 
-    // Durée estimée d'un texte, pour le message « trop long ».
+    // Vitesse de parole du texte (caractères par minute), pour situer chaque morceau dans le temps.
+    function caracteresParMinute(texte, source) {
+      var duree = source && source.dureeSecondes;
+      if (duree && duree > 60) return Math.max(200, texte.length / (duree / 60));
+      return CARACTERES_PAR_MINUTE_PAROLE;
+    }
+
+    // Durée estimée d'un texte, pour les messages « trop long ».
     function dureeEstimeeTexte(texte, source) {
       var estimation = texte.length / CARACTERES_PAR_MINUTE_PAROLE * 60;
       return Math.max(estimation, (source && source.dureeSecondes) || 0);
+    }
+
+    // Longueur du résumé final selon la durée : 500 mots jusqu'à 1 h, 700 jusqu'à 2 h, 800 au-delà.
+    function motsMaxSynthese(texte, source) {
+      var minutes = texte.length / caracteresParMinute(texte, source);
+      return minutes <= 60 ? 500 : (minutes <= 120 ? 700 : 800);
+    }
+
+    // Empreinte du texte : une reprise n'utilise les morceaux déjà résumés que si le texte n'a pas changé.
+    function empreinteTexte(texte) {
+      var h = 5381;
+      for (var i = 0; i < texte.length; i++) h = ((h * 33) ^ texte.charCodeAt(i)) >>> 0;
+      return texte.length + '-' + h.toString(36);
+    }
+
+    // La position est-elle à l'intérieur d'un repère « [… …] » ?
+    function dansRepere(texte, position) {
+      var ouverture = texte.lastIndexOf('[…', position);
+      if (ouverture === -1) return false;
+      var fermeture = texte.indexOf('…]', ouverture);
+      return fermeture === -1 || fermeture + 2 > position;
+    }
+
+    // Coupe le texte en morceaux de taille voisine, toujours à la fin d'une phrase et jamais dans un repère.
+    function couperTexteEnMorceaux(texte, tailleMax) {
+      var nombre = Math.ceil(texte.length / tailleMax);
+      var cible = Math.ceil(texte.length / nombre);
+      var morceaux = [];
+      var debut = 0;
+      while (texte.length - debut > tailleMax) {
+        var limite = Math.min(debut + cible, texte.length);
+        var finPhrase = /[.!?…»](?=\s)/g;
+        finPhrase.lastIndex = debut + Math.floor(cible * 0.6);
+        var coupe = -1;
+        var trouve;
+        while ((trouve = finPhrase.exec(texte)) && trouve.index < limite) {
+          if (!dansRepere(texte, trouve.index + 1)) coupe = trouve.index + 1;
+        }
+        if (coupe === -1) { // pas de fin de phrase : on coupe entre deux mots, hors repère
+          coupe = texte.lastIndexOf(' ', limite);
+          if (coupe > debut && dansRepere(texte, coupe)) coupe = texte.lastIndexOf('[…', coupe);
+          if (coupe <= debut) coupe = limite;
+        }
+        morceaux.push(texte.slice(debut, coupe).trim());
+        debut = coupe;
+      }
+      morceaux.push(texte.slice(debut).trim());
+      return morceaux.filter(function (m) { return m; });
     }
 
     // Ligne ajoutée par l'appli (pas par le modèle) quand des passages n'ont pas été enregistrés.
@@ -2921,32 +3052,45 @@
         .replace(/\n{3,}/g, '\n\n').trim();
     }
 
-    // Un appel au modèle. Rejette avec .modeleIndisponible si on peut essayer le modèle de secours.
-    function appelerModeleResume(modele, texte, cle) {
+    // Lit une durée de Groq du type « 7.66s », « 1m2.5s » ou « 250ms » (en secondes).
+    function lireDureeGroq(valeur) {
+      if (!valeur) return null;
+      var m = /^(?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?(?:([\d.]+)ms)?$/.exec(String(valeur).trim());
+      if (!m || !(m[1] || m[2] || m[3] || m[4])) return null;
+      return (parseInt(m[1] || 0, 10) * 3600) + (parseInt(m[2] || 0, 10) * 60) + parseFloat(m[3] || 0) + parseFloat(m[4] || 0) / 1000;
+    }
+
+    // Un appel au modèle. Rejette avec .quota (429) ou .modeleIndisponible (le modèle de secours peut répondre).
+    function appelerModeleResume(modele, consignes, contenu, cle, jetonsMax) {
       return fetch(URL_API_CHAT, {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + cle, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: modele,
           messages: [
-            { role: 'system', content: CONSIGNES_RESUME },
-            { role: 'user', content: 'Transcription à résumer :\n\n' + texte }
+            { role: 'system', content: consignes },
+            { role: 'user', content: contenu }
           ],
           reasoning_effort: 'low',
           temperature: 0.2,
-          max_completion_tokens: JETONS_MAX_REPONSE_RESUME
+          max_completion_tokens: jetonsMax || JETONS_MAX_REPONSE_RESUME
         })
       }).catch(function () {
         throw erreurTranscription('Pas de connexion, ou Groq injoignable.');
       }).then(function (reponse) {
+        // Jetons encore disponibles cette minute (si Groq laisse la page lire ces en-têtes).
+        var limite = {
+          restants: parseInt(reponse.headers.get('x-ratelimit-remaining-tokens'), 10),
+          reprise: lireDureeGroq(reponse.headers.get('x-ratelimit-reset-tokens'))
+        };
         return reponse.text().then(function (corps) {
           var donnees = null;
           try { donnees = JSON.parse(corps); } catch (e) {}
           if (reponse.ok) {
             var choix = donnees && donnees.choices && donnees.choices[0];
-            var contenu = choix && choix.message && typeof choix.message.content === 'string' ? nettoyerTexteResume(choix.message.content) : '';
-            if (!contenu) throw erreurTranscription('Le modèle n\'a pas rendu de résumé. Réessaie avec « Refaire le résumé ».');
-            return { texte: contenu, modele: modele };
+            var texte = choix && choix.message && typeof choix.message.content === 'string' ? nettoyerTexteResume(choix.message.content) : '';
+            if (!texte) throw erreurTranscription('Le modèle n\'a pas rendu de résumé. Réessaie.');
+            return { texte: texte, modele: modele, limite: limite };
           }
           var detail = donnees && donnees.error && donnees.error.message ? donnees.error.message : '';
           if (reponse.status === 401 || reponse.status === 403) {
@@ -2958,6 +3102,8 @@
             erreur = erreurTranscription('Quota Groq atteint pour le résumé.' + (attenteSecondes !== null
               ? ' Réessaie dans ' + formaterAttente(attenteSecondes) + '.'
               : (detail ? ' ' + detail : ' Réessaie plus tard.')));
+            erreur.quota = true;
+            erreur.attenteSecondes = attenteSecondes;
             erreur.modeleIndisponible = true;
             throw erreur;
           }
@@ -2970,21 +3116,166 @@
       });
     }
 
-    // Renvoie { texte, modele, secours } ; essaie le modèle de secours si le premier est indisponible.
-    function demanderResume(texte) {
+    function verifierCleEtConnexion() {
       var cle = lireCleGroq();
       if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé API Groq dans Réglages.'));
       if (!navigator.onLine) return Promise.reject(erreurTranscription('Pas de connexion internet.'));
-      return appelerModeleResume(MODELE_RESUME, texte, cle).then(function (resultat) {
-        resultat.secours = false;
-        return resultat;
-      }, function (erreur) {
-        if (!erreur.modeleIndisponible) throw erreur;
-        return appelerModeleResume(MODELE_RESUME_SECOURS, texte, cle).then(function (resultat) {
-          resultat.secours = true;
+      return Promise.resolve(cle);
+    }
+
+    // Résumé simple (texte court) : renvoie { texte, modele, secours }.
+    function demanderResume(texte) {
+      return verifierCleEtConnexion().then(function (cle) {
+        return appelerModeleResume(MODELE_RESUME, CONSIGNES_RESUME, 'Transcription à résumer :\n\n' + texte, cle).then(function (resultat) {
+          resultat.secours = false;
           return resultat;
+        }, function (erreur) {
+          if (!erreur.modeleIndisponible) throw erreur;
+          return appelerModeleResume(MODELE_RESUME_SECOURS, CONSIGNES_RESUME, 'Transcription à résumer :\n\n' + texte, cle).then(function (resultat) {
+            resultat.secours = true;
+            return resultat;
+          });
         });
       });
+    }
+
+    // ----- Résumé long : morceaux, résumés intermédiaires, synthèse -----
+    // etat (gardé dans l'entrée de l'historique après chaque étape, pour reprendre sans rien refaire) :
+    // { empreinte, morceaux: [{ texte, modele }], groupes: [{ texte, modele }], secours, secoursDepuis }
+
+    function nouvelEtatResumeLong(empreinte) {
+      return { empreinte: empreinte, morceaux: [], groupes: [], secours: false, secoursDepuis: '' };
+    }
+
+    // Appel avec gestion du quota : attente automatique si elle est courte (limite par minute),
+    // passage au modèle de secours sinon, arrêt (reprenable) si le secours est épuisé aussi.
+    function appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle) {
+      if (travail.annule) return Promise.reject(erreurTranscription('Résumé annulé.'));
+      var etat = travail.etat;
+      var modele = etat.secours ? MODELE_RESUME_SECOURS : MODELE_RESUME;
+      var jetonsEstimes = Math.ceil((consignes.length + contenu.length) / CARACTERES_PAR_JETON) + jetonsMax;
+      return attendreRythme(travail, jetonsEstimes, libelle).then(function () {
+        travail.suivi('Résumé long : ' + libelle + '…');
+        return appelerModeleResume(modele, consignes, contenu, travail.cle, jetonsMax);
+      }).then(function (resultat) {
+        travail.essais = 0;
+        if (!isNaN(resultat.limite.restants) && resultat.limite.reprise !== null) {
+          travail.rythme = { restants: resultat.limite.restants, reprise: Date.now() + resultat.limite.reprise * 1000 };
+        }
+        return resultat;
+      }, function (erreur) {
+        if (travail.annule) throw erreur;
+        var attente = erreur.attenteSecondes;
+        if (erreur.quota && travail.essais < 4 && (attente === null || attente === undefined || attente <= ATTENTE_MAX_AUTOMATIQUE)) {
+          travail.essais++;
+          var delai = (attente === null || attente === undefined) ? 20 : Math.ceil(attente) + 1;
+          return attendreQuota(delai, function (restant) {
+            if (!travail.annule) travail.suivi('Résumé long : limite par minute de Groq atteinte. Reprise de ' + libelle + ' dans ' + formaterAttente(restant) + '…');
+          }).then(function () {
+            if (travail.annule) throw erreur;
+            return appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle);
+          });
+        }
+        if (erreur.modeleIndisponible && !etat.secours) {
+          etat.secours = true;
+          etat.secoursDepuis = libelle;
+          travail.essais = 0;
+          travail.rythme = null; // le modèle de secours a sa propre limite
+          return appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle);
+        }
+        throw erreur;
+      });
+    }
+
+    // Attend, si besoin, que la limite par minute laisse passer la prochaine requête.
+    function attendreRythme(travail, jetonsEstimes, libelle) {
+      var r = travail.rythme;
+      if (!r || r.restants >= jetonsEstimes) return Promise.resolve();
+      var attente = Math.ceil((r.reprise - Date.now()) / 1000);
+      if (attente <= 0) return Promise.resolve();
+      return attendreQuota(Math.min(attente, ATTENTE_MAX_AUTOMATIQUE) + 1, function (restant) {
+        if (!travail.annule) travail.suivi('Résumé long : pause imposée par la limite par minute de Groq. Suite (' + libelle + ') dans ' + formaterAttente(restant) + '…');
+      });
+    }
+
+    function minutesApprox(position, vitesse) { return Math.round(position / vitesse); }
+
+    // Résume un long texte. travail : { cle, etat, suivi(message), sauver(etat), annule }.
+    function resumerTexteLong(transcription, source, travail) {
+      var etat = travail.etat;
+      var morceaux = couperTexteEnMorceaux(transcription, TAILLE_MORCEAU_RESUME);
+      var vitesse = caracteresParMinute(transcription, source);
+      var positions = [];
+      morceaux.reduce(function (position, morceau) { positions.push(position); return position + morceau.length + 1; }, 0);
+      var dureeTotale = minutesApprox(transcription.length, vitesse);
+      var nombre = morceaux.length;
+
+      function etapeMorceau(i) {
+        if (i >= nombre) return Promise.resolve();
+        if (etat.morceaux[i]) return etapeMorceau(i + 1); // déjà fait (reprise)
+        var debutMin = minutesApprox(positions[i], vitesse);
+        var finMin = i + 1 < nombre ? minutesApprox(positions[i + 1], vitesse) : dureeTotale;
+        var contenu = 'Morceau ' + (i + 1) + ' sur ' + nombre + ', d\'environ la minute ' + debutMin + ' à la minute ' + finMin +
+          ' (sur environ ' + dureeTotale + ' min).\n\n' + morceaux[i];
+        return appelerAvecQuota(travail, CONSIGNES_MORCEAU, contenu, JETONS_MAX_REPONSE_MORCEAU,
+          'morceau ' + (i + 1) + ' sur ' + nombre + ' (minutes ' + debutMin + ' à ' + finMin + ')').then(function (resultat) {
+          etat.morceaux[i] = { texte: resultat.texte, modele: resultat.modele, debutMin: debutMin, finMin: finMin };
+          travail.sauver(etat);
+          return etapeMorceau(i + 1);
+        });
+      }
+
+      function blocIntermediaire(element, titre) {
+        return '=== ' + titre + ' (minutes ' + element.debutMin + ' à ' + element.finMin + ') ===\n' + element.texte;
+      }
+
+      // Premier palier (au-delà d'environ 2 h) : un résumé par groupe de morceaux.
+      function etapeGroupes() {
+        if (nombre <= MORCEAUX_MAX_SYNTHESE_DIRECTE) return Promise.resolve(etat.morceaux.map(function (m, i) {
+          return blocIntermediaire(m, 'Morceau ' + (i + 1) + ' sur ' + nombre);
+        }));
+        var nombreGroupes = Math.ceil(nombre / MORCEAUX_PAR_GROUPE);
+        function etapeGroupe(g) {
+          if (g >= nombreGroupes) return Promise.resolve();
+          if (etat.groupes[g]) return etapeGroupe(g + 1);
+          var membres = etat.morceaux.slice(g * MORCEAUX_PAR_GROUPE, (g + 1) * MORCEAUX_PAR_GROUPE);
+          var contenu = 'Résumés intermédiaires consécutifs à fusionner (partie ' + (g + 1) + ' sur ' + nombreGroupes + ') :\n\n' +
+            membres.map(function (m, k) { return blocIntermediaire(m, 'Morceau ' + (g * MORCEAUX_PAR_GROUPE + k + 1) + ' sur ' + nombre); }).join('\n\n');
+          return appelerAvecQuota(travail, CONSIGNES_GROUPE, contenu, JETONS_MAX_REPONSE_RESUME,
+            'regroupement ' + (g + 1) + ' sur ' + nombreGroupes).then(function (resultat) {
+            etat.groupes[g] = { texte: resultat.texte, modele: resultat.modele,
+              debutMin: membres[0].debutMin, finMin: membres[membres.length - 1].finMin };
+            travail.sauver(etat);
+            return etapeGroupe(g + 1);
+          });
+        }
+        return etapeGroupe(0).then(function () {
+          return etat.groupes.map(function (gr, g) { return blocIntermediaire(gr, 'Partie ' + (g + 1) + ' sur ' + nombreGroupes); });
+        });
+      }
+
+      return etapeMorceau(0).then(etapeGroupes).then(function (blocs) {
+        var contenu = 'Résumés intermédiaires, dans l\'ordre chronologique (enregistrement d\'environ ' + dureeTotale + ' min) :\n\n' + blocs.join('\n\n');
+        return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source)), contenu,
+          JETONS_MAX_REPONSE_RESUME, 'synthèse finale');
+      }).then(function (resultat) {
+        return {
+          texte: resultat.texte,
+          modele: resultat.modele,
+          secours: etat.secours,
+          detailModeles: !etat.secours ? '' : (/^morceau 1 sur/.test(etat.secoursDepuis)
+            ? 'modèle de secours pour tout le résumé'
+            : 'début avec ' + nomCourtModele(MODELE_RESUME) + ', puis ' + nomCourtModele(MODELE_RESUME_SECOURS) + ' à partir du ' +
+              etat.secoursDepuis.replace(/ \(minutes.*\)$/, '')),
+          morceaux: etat.morceaux.map(function (m) { return { debutMin: m.debutMin, finMin: m.finMin, texte: m.texte }; })
+        };
+      });
+    }
+
+    function texteTranches(morceaux) {
+      return morceaux.map(function (m, i) {
+        return 'Tranche ' + (i + 1) + ' (environ minutes ' + m.debutMin + ' à ' + m.finMin + ')\n' + m.texte;
+      }).join('\n\n');
     }
 
     // Cadre Résumé d'un des trois écrans (Enregistrer, Importer, détail de l'Historique).
@@ -2996,10 +3287,14 @@
       var infos = document.getElementById('infos-resume' + s);
       var message = document.getElementById('message-resume' + s);
       var texte = document.getElementById('texte-resume' + s);
+      var tranches = document.getElementById('tranches-resume' + s);
+      var texteDesTranches = document.getElementById('texte-tranches-resume' + s);
       var boutonRefaire = document.getElementById('bouton-refaire-resume' + s);
       var boutonResumer = document.querySelector('#actions-transcription' + s + ' [data-action="resumer"]');
       var enCours = false;
       var resumeAffiche = null;
+      var etatLong = null;   // résumé long interrompu, gardé en mémoire pour la reprise
+      var travailActuel = null;
       var jeton = 0; // change à chaque nouveau texte : une réponse arrivée trop tard n'est pas affichée
 
       brancherActionsTranscription('actions-resume' + s, texte, options.lireSource, 'resume');
@@ -3012,75 +3307,148 @@
       function afficher(resume) {
         resumeAffiche = resume;
         texte.textContent = resume ? resume.texte : '';
-        infos.textContent = resume ? 'Résumé du ' + formaterDateHeure(resume.date) + ' · ' + nomCourtModele(resume.modele) : '';
+        var details = resume ? ['Résumé du ' + formaterDateHeure(resume.date), nomCourtModele(resume.modele)] : [];
+        if (resume && resume.morceaux) details.push(resume.morceaux.length + ' tranches');
+        if (resume && resume.detailModeles) details.push(resume.detailModeles);
+        infos.textContent = details.join(' · ');
+        tranches.hidden = !(resume && resume.morceaux && resume.morceaux.length);
+        tranches.open = false;
+        texteDesTranches.textContent = resume && resume.morceaux ? texteTranches(resume.morceaux) : '';
         boutonRefaire.hidden = !resume;
+        boutonRefaire.textContent = 'Refaire le résumé';
+        boutonRefaire.dataset.mode = 'refaire';
         boutonResumer.textContent = resume ? '📝 Voir le résumé ↓' : '📝 Résumer';
         zone.hidden = !resume && !message.textContent;
       }
 
       function vider() {
         jeton++;
+        if (travailActuel) travailActuel.annule = true;
+        travailActuel = null;
+        etatLong = null;
+        if (enCours) relacherAntiVeille('resume');
         enCours = false;
         boutonsActifs(true);
         afficherMessageDans(message, '', '');
         afficher(null);
       }
 
-      function lancer(refaire) {
+      // Lit dans l'historique un résumé long interrompu (par exemple si l'appli a été fermée).
+      function lireEtatSauve(promesseEntree, empreinte) {
+        if (etatLong && etatLong.empreinte === empreinte) return Promise.resolve(etatLong);
+        return Promise.resolve(promesseEntree).then(function (id) {
+          return id ? lireEntree(id) : null;
+        }).then(function (entree) {
+          var sauve = entree && entree.resumeEnCours;
+          return sauve && sauve.empreinte === empreinte ? sauve : null;
+        }).catch(function () { return null; });
+      }
+
+      // mode : 'premier' (bouton Résumer), 'refaire' (repart de zéro) ou 'reprendre' (après une interruption).
+      function lancer(mode) {
         if (enCours || options.occupe()) return;
         var transcription = options.elementTexte.textContent.trim();
         if (!transcription) return;
-        if (!refaire && texte.textContent) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        if (mode === 'premier' && texte.textContent) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
         zone.hidden = false;
-        if (transcription.length > LONGUEUR_MAX_RESUME_SIMPLE) {
-          afficherMessageDans(message, 'Texte trop long pour le résumé simple (environ ' +
-            formaterDureeLongue(dureeEstimeeTexte(transcription, options.lireSource())) +
-            '). Le résumé des longues réunions arrive à l\'étape 14.', 'erreur');
+        var source = options.lireSource();
+        if (transcription.length > LONGUEUR_MAX_RESUME_LONG) {
+          afficherMessageDans(message, 'Texte trop long pour le résumé (environ ' + formaterDureeLongue(dureeEstimeeTexte(transcription, source)) +
+            ', maximum environ 4 h).', 'erreur');
           zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
           return;
         }
+        var long = transcription.length > LONGUEUR_MAX_RESUME_SIMPLE;
         var monJeton = ++jeton;
         var promesseEntree = options.lirePromesseEntree(); // capturée maintenant : l'entrée de CE texte
         var passages = options.lirePassagesMuets() || [];
         var precedent = resumeAffiche; // remis à l'écran si le nouveau résumé échoue
+        var empreinte = empreinteTexte(transcription);
         enCours = true;
         boutonsActifs(false);
         afficher(null);
         zone.hidden = false;
         afficherMessageDans(message, 'Résumé en cours…', '');
         zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        demanderResume(transcription).then(function (resultat) {
+        if (long) activerAntiVeille('resume'); // écran allumé : le téléphone ne met pas l'appli en pause
+
+        var sauverEtat = function (etat) {
+          Promise.resolve(promesseEntree).then(function (id) {
+            if (id) return mettreAJourEntree(id, { resumeEnCours: etat });
+          }).catch(function () {});
+        };
+
+        var calcul;
+        if (!long) {
+          calcul = demanderResume(transcription);
+        } else {
+          calcul = Promise.all([verifierCleEtConnexion(), mode === 'refaire' ? null : lireEtatSauve(promesseEntree, empreinte)])
+            .then(function (resultats) {
+              var etat = resultats[1] ? JSON.parse(JSON.stringify(resultats[1])) : nouvelEtatResumeLong(empreinte);
+              etat.secours = false; // on retente le modèle principal à chaque lancement
+              etat.secoursDepuis = '';
+              etatLong = etat;
+              var dejaFaits = etat.morceaux.filter(function (m) { return m; }).length;
+              travailActuel = {
+                cle: resultats[0], etat: etat, essais: 0, rythme: null, annule: false,
+                sauver: sauverEtat,
+                suivi: function (texteSuivi) {
+                  if (monJeton === jeton) afficherMessageDans(message, texteSuivi + (dejaFaits ? ' (reprise : ' + dejaFaits + ' déjà faits)' : ''), '');
+                }
+              };
+              return resumerTexteLong(transcription, source, travailActuel);
+            });
+        }
+
+        calcul.then(function (resultat) {
           var alerte = ligneAlerteResume(passages);
           var resume = { texte: (alerte ? alerte + '\n\n' : '') + resultat.texte, date: Date.now(), modele: resultat.modele };
+          if (resultat.morceaux) resume.morceaux = resultat.morceaux;
+          if (resultat.detailModeles) resume.detailModeles = resultat.detailModeles;
           var sauvegarde = Promise.resolve(promesseEntree).then(function (id) {
-            if (id) return mettreAJourEntree(id, { resume: resume });
+            if (id) return mettreAJourEntree(id, { resume: resume, resumeEnCours: null });
           });
+          if (long) relacherAntiVeille('resume');
           if (monJeton !== jeton) return;
           enCours = false;
+          etatLong = null;
+          travailActuel = null;
           boutonsActifs(true);
           afficherMessageDans(message, resultat.secours
-            ? 'Résumé fait avec le modèle de secours (' + nomCourtModele(resultat.modele) + ') : le modèle principal était indisponible ou à court de quota.'
+            ? (long
+              ? 'Une partie du résumé a été faite avec le modèle de secours (' + nomCourtModele(MODELE_RESUME_SECOURS) + ') : le modèle principal était indisponible ou à court de quota.'
+              : 'Résumé fait avec le modèle de secours (' + nomCourtModele(resultat.modele) + ') : le modèle principal était indisponible ou à court de quota.')
             : '', '');
           afficher(resume);
           sauvegarde.catch(function () {
             if (monJeton === jeton) afficherMessageDans(message, 'Résumé fait, mais impossible de le garder dans l\'historique (espace plein ?).', 'erreur');
           });
         }).catch(function (erreur) {
+          if (long) relacherAntiVeille('resume');
           if (monJeton !== jeton) return;
           enCours = false;
+          travailActuel = null;
           boutonsActifs(true);
-          afficherMessageDans(message, erreur.messageUtilisateur || ('Erreur inattendue : ' + erreur.message), 'erreur');
+          var texteErreur = erreur.messageUtilisateur || ('Erreur inattendue : ' + erreur.message);
+          var faits = long && etatLong ? etatLong.morceaux.filter(function (m) { return m; }).length : 0;
+          if (faits) {
+            texteErreur += ' Tranches déjà résumées : ' + faits + ' (gardées). Appuie sur « Reprendre le résumé » pour continuer sans les refaire.';
+          }
+          afficherMessageDans(message, texteErreur, 'erreur');
           afficher(precedent);
           boutonRefaire.hidden = false;
-          boutonRefaire.textContent = precedent ? 'Refaire le résumé' : 'Réessayer le résumé';
+          if (faits) {
+            boutonRefaire.textContent = 'Reprendre le résumé';
+            boutonRefaire.dataset.mode = 'reprendre';
+          } else {
+            boutonRefaire.textContent = precedent ? 'Refaire le résumé' : 'Réessayer le résumé';
+            boutonRefaire.dataset.mode = precedent ? 'refaire' : 'reprendre';
+          }
         });
       }
 
-      boutonResumer.addEventListener('click', function () { lancer(false); });
-      boutonRefaire.addEventListener('click', function () {
-        lancer(true);
-        boutonRefaire.textContent = 'Refaire le résumé';
-      });
+      boutonResumer.addEventListener('click', function () { lancer('premier'); });
+      boutonRefaire.addEventListener('click', function () { lancer(boutonRefaire.dataset.mode || 'refaire'); });
 
       return {
         vider: vider,
@@ -3089,8 +3457,7 @@
           if (enCours) return;
           if (resume === resumeAffiche || (resume && resumeAffiche && resume.date === resumeAffiche.date)) return; // déjà affiché
           afficherMessageDans(message, '', '');
-          boutonRefaire.textContent = 'Refaire le résumé';
-          afficher(resume || null);
+          afficher(resume);
         },
         enCours: function () { return enCours; }
       };
@@ -3564,7 +3931,7 @@
     }
 
     function fermerDetailHistorique() {
-      if (transcriptionHistoriqueEnCours) return; // on reste sur le détail pendant la transcription
+      if (transcriptionHistoriqueEnCours || cadreResumeHistorique.enCours()) return; // on reste sur le détail pendant le travail
       entreeDetail = null;
       viderLecteurHistorique();
       vueDetailHistorique.hidden = true;
@@ -3574,6 +3941,10 @@
     document.getElementById('bouton-retour-historique').addEventListener('click', function () {
       if (transcriptionHistoriqueEnCours) {
         afficherMessageDans(messageDetail, 'Transcription en cours : patiente jusqu\'à la fin.', '');
+        return;
+      }
+      if (cadreResumeHistorique.enCours()) {
+        afficherMessageDans(messageDetail, 'Résumé en cours : patiente jusqu\'à la fin (ce qui est fait est gardé si tu fermes l\'appli).', '');
         return;
       }
       fermerDetailHistorique();
@@ -3605,7 +3976,7 @@
         }
         afficherMessageDans(messageDetail, '', '');
         texteDetail.textContent = texte;
-        return mettreAJourEntree(entree.id, { texte: texte, statut: 'transcrit', resume: null });
+        return mettreAJourEntree(entree.id, { texte: texte, statut: 'transcrit', resume: null, resumeEnCours: null });
       }).catch(function (erreur) {
         transcriptionHistoriqueEnCours = false;
         boutonTranscrireHistorique.disabled = false;
@@ -3617,7 +3988,7 @@
     boutonTranscrireHistorique.addEventListener('click', transcrireDepuisHistorique);
 
     boutonSupprimerAudioHistorique.addEventListener('click', function () {
-      if (!entreeDetail || transcriptionHistoriqueEnCours) return;
+      if (!entreeDetail || transcriptionHistoriqueEnCours || cadreResumeHistorique.enCours()) return;
       var id = entreeDetail.id;
       demanderConfirmation(boutonSupprimerAudioHistorique, 'Confirmer : supprimer l\'audio ?', function () {
         supprimerAudio(id).then(function () {
@@ -3631,7 +4002,7 @@
     });
 
     boutonSupprimerEntreeHistorique.addEventListener('click', function () {
-      if (!entreeDetail || transcriptionHistoriqueEnCours) return;
+      if (!entreeDetail || transcriptionHistoriqueEnCours || cadreResumeHistorique.enCours()) return;
       var id = entreeDetail.id;
       demanderConfirmation(boutonSupprimerEntreeHistorique, 'Confirmer : supprimer ?', function () {
         supprimerEntrees([id]).then(function () {
