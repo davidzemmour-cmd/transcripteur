@@ -5,7 +5,7 @@
 // Les appels à Groq (autre site) ne passent jamais par ici.
 // Il reçoit aussi les fichiers partagés depuis une autre appli (« Partager vers Transcripteur », Android).
 
-var VERSION_CACHE = 'transcripteur-v3';
+var VERSION_CACHE = 'transcripteur-v4';
 var CACHE_PARTAGE = 'transcripteur-partage';                  // le fichier partagé en attente (jamais effacé par une mise à jour)
 var ADRESSE_FICHIER_PARTAGE = './fichier-partage-en-attente';
 var DELAI_MAX_RESEAU = 4000; // ms : au-delà, on utilise la copie sur le téléphone
@@ -104,5 +104,20 @@ self.addEventListener('notificationclick', function (evenement) {
       if ('focus' in fenetres[i]) return fenetres[i].focus();
     }
     return self.clients.openWindow(self.registration.scope);
+  }));
+});
+
+// La page demande une notification (écran éteint pendant un enregistrement, ou test depuis Réglages).
+// C'est le service worker qui l'affiche : il continue de tourner quand Android met la page en pause.
+self.addEventListener('message', function (evenement) {
+  var demande = evenement.data || {};
+  if (demande.type !== 'montrer-notification') return;
+  evenement.waitUntil(self.registration.showNotification(demande.titre, {
+    body: demande.corps,
+    tag: demande.etiquette,
+    renotify: true,
+    requireInteraction: true,
+    vibrate: [300, 150, 300],
+    icon: 'icones/icone-192.png'
   }));
 });
