@@ -147,6 +147,23 @@
     .texte-transcription:empty + .actions-transcription { display: none; }
     .actions-transcription { flex-wrap: wrap; }
     .actions-transcription [data-action="resumer"] { flex-basis: 100%; }
+    .choix-canevas {
+      flex-basis: 100%; min-width: 0; font: inherit; font-size: 16px; padding: 10px;
+      border: 1px solid var(--couleur-bordure); background: var(--couleur-carte); color: var(--couleur-texte);
+    }
+    /* Réglages : canevas de résumé */
+    .ligne-canevas { border: 1px solid var(--couleur-bordure); background: var(--couleur-carte); padding: 12px; margin-top: 8px; }
+    .titre-canevas { font-weight: 600; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; }
+    .ligne-canevas .infos { margin-top: 4px; font-size: 14px; }
+    .boutons-canevas { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+    .boutons-canevas > button { flex: 1 1 auto; font-size: 14px; padding: 8px 10px; }
+    .formulaire-canevas { border: 1px solid var(--couleur-accent); background: var(--couleur-carte); padding: 12px; margin-top: 12px; }
+    .formulaire-canevas .etiquette { margin-top: 12px; }
+    .formulaire-canevas input, .formulaire-canevas textarea {
+      width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 10px;
+      border: 1px solid var(--couleur-bordure); background: var(--couleur-fond); color: var(--couleur-texte);
+    }
+    .formulaire-canevas textarea { min-height: 120px; resize: vertical; line-height: 1.4; }
     /* Cadre Résumé, sous la transcription */
     .zone-resume { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--couleur-bordure); }
     .zone-resume .infos { margin: 4px 0 0; }
@@ -310,6 +327,7 @@
           <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
           <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
           <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+          <select class="choix-canevas" data-choix-canevas aria-label="Canevas du résumé"></select>
           <button type="button" class="bouton-secondaire" data-action="resumer">📝 Résumer</button>
         </div>
         <button type="button" id="bouton-relancer-transcription" class="bouton-secondaire" hidden>Relancer la transcription</button>
@@ -352,6 +370,7 @@
           <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
           <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
           <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+          <select class="choix-canevas" data-choix-canevas aria-label="Canevas du résumé"></select>
           <button type="button" class="bouton-secondaire" data-action="resumer">📝 Résumer</button>
         </div>
         <button type="button" id="bouton-relancer-transcription-import" class="bouton-secondaire" hidden>Relancer la transcription</button>
@@ -405,6 +424,7 @@
             <button type="button" class="bouton-secondaire" data-action="copier">Copier</button>
             <button type="button" class="bouton-secondaire" data-action="partager">Partager</button>
             <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
+            <select class="choix-canevas" data-choix-canevas aria-label="Canevas du résumé"></select>
             <button type="button" class="bouton-secondaire" data-action="resumer">📝 Résumer</button>
           </div>
           <button type="button" id="bouton-transcrire-historique" class="bouton-principal bouton-pleine-largeur" hidden>Transcrire</button>
@@ -478,6 +498,26 @@
       </div>
       <p id="message-reglages-historique" class="message" role="status"></p>
 
+      <label class="etiquette">Canevas de résumé</label>
+      <p>Un canevas donne les rubriques du résumé. Il se choisit au moment de résumer, à côté du bouton « Résumer » ; le dernier choix est gardé. Les trois canevas fournis peuvent être modifiés, puis remis dans leur version d'origine.</p>
+      <div id="liste-canevas"></div>
+      <div class="groupe-boutons">
+        <button type="button" id="bouton-creer-canevas" class="bouton-secondaire">Créer un canevas</button>
+      </div>
+      <div id="formulaire-canevas" class="formulaire-canevas" hidden>
+        <label for="champ-nom-canevas" class="etiquette">Nom</label>
+        <input id="champ-nom-canevas" type="text" maxlength="60" autocomplete="off">
+        <label for="champ-rubriques-canevas" class="etiquette">Rubriques, une par ligne (« Titre : ce qu'elle contient »)</label>
+        <textarea id="champ-rubriques-canevas" spellcheck="true"></textarea>
+        <label for="champ-consignes-canevas" class="etiquette">Consignes particulières (facultatif)</label>
+        <textarea id="champ-consignes-canevas" spellcheck="true"></textarea>
+        <div class="groupe-boutons">
+          <button type="button" id="bouton-enregistrer-canevas" class="bouton-principal">Enregistrer le canevas</button>
+          <button type="button" id="bouton-annuler-canevas" class="bouton-secondaire">Annuler</button>
+        </div>
+      </div>
+      <p id="message-canevas" class="message" role="status"></p>
+
       <label class="etiquette">Installation sur le téléphone</label>
       <p id="etat-installation"></p>
       <button type="button" id="bouton-installer" class="bouton-principal bouton-pleine-largeur" hidden>Installer l'appli</button>
@@ -499,7 +539,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '14 septies (v15)';
+    var VERSION_APPLI = '15 (v16)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -3619,84 +3659,220 @@
     var CONSIGNES_COMMUNES = [
       'Règles :',
       '1. Sois fidèle : n\'invente rien, n\'interprète pas, n\'ajoute aucune information absente du texte.',
-      '2. Garde exactement comme ils ont été dits les chiffres, les dates, les noms et les décisions.',
-      '3. La transcription n\'indique pas qui parle. N\'attribue un propos à une personne que si son nom est dit juste avant (par exemple quand l\'animateur ou le président de séance lui donne la parole) et que personne d\'autre n\'a parlé entre-temps. Au début du texte, après un changement d\'orateur non annoncé, ou au moindre doute, écris « un intervenant ». Ne devine jamais qui a dit quoi et ne mets jamais sous un même nom les arguments de deux personnes.',
-      '4. Une affirmation, une estimation ou un chiffre avancé par un orateur est son propos, pas un fait établi : rapporte-le comme « selon X, … » (ou « selon un intervenant, … »), jamais comme un fait. C\'est indispensable dans un débat ou une émission.',
-      '5. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » ou « [… passage non transcrit, 22:59 à 23:27 …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
-      '6. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
-      '7. Une recommandation, une proposition, une revendication, un conseil ou un avis n\'est ni une décision ni une action : rapporte-le comme tel (« X propose de… », « un intervenant recommande… »), dans « Recommandations et propositions ». Une décision ou une action n\'existe que si les participants eux-mêmes la prennent ou s\'engagent à la faire pendant l\'enregistrement. « Il faut que l\'État fasse… » est une proposition. Un débat, une émission ou une conférence n\'en contient en général aucune.',
-      '8. « Responsable non précisé » ne s\'emploie que pour une action dont le responsable n\'est pas nommé, jamais pour une recommandation, une proposition ou un propos.',
-      '9. Ne crée jamais de section vide : une section n\'apparaît que si le texte contient de quoi la remplir. En particulier, pas de section « Décisions et actions » s\'il n\'y a ni décision ni action.',
-      '10. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».'
+      '2. Garde exactement comme ils ont été dits les chiffres, les dates, les noms et les décisions. Un chiffre n\'est jamais séparé de ce à quoi il se rapporte (lieu, événement, date, source) : rapporte-le dans la même phrase que son objet et ne le rattache jamais à un autre sujet, même en fusionnant des notes. Erreur à éviter : attribuer aux attentats de Paris un bilan cité pour Mossoul.',
+      '3. La transcription n\'indique pas qui parle. Quand le nom d\'une personne est annoncé juste avant qu\'elle parle (par exemple « Michael, votre réaction ? » ou « Claude Ascolovitch, à vous »), le propos qui suit est le sien, jusqu\'au prochain orateur annoncé. Écris « un intervenant » au lieu de prolonger une attribution : au début du texte ; après un repère « [...] » sans nouveau nom annoncé ; quand une réplique contredit clairement la phrase précédente (« Non, non… ») : elle vient probablement d\'un autre intervenant ; et au moindre doute. Ne devine jamais qui a dit quoi et ne mets jamais sous un même nom les arguments de deux personnes.',
+      '4. Être nommé n\'est pas parler : n\'attribue jamais à quelqu\'un une phrase où il est seulement nommé, interpellé ou cité par un autre. « Claude a raison, il faut… » est dit par quelqu\'un d\'autre que Claude.',
+      '5. Une variante d\'orthographe d\'un nom (« Prasant » / « Prasent », « Ascolovitch » / « Askolovitch » / « Escolovitch ») désigne la même personne, jamais une personne nouvelle. Garde l\'orthographe la plus fréquente.',
+      '6. Une affirmation, une estimation ou un chiffre avancé par un orateur est son propos, pas un fait établi : rapporte-le comme « selon X, … » (ou « selon un intervenant, … »), jamais comme un fait. C\'est indispensable dans un débat ou une émission.',
+      '7. Ne renverse jamais une condition ni un lien logique : « je juge bon de le faire si X » ne veut pas dire « X dépend de mon jugement ».',
+      '8. [...] marque un passage manquant ; n\'en rien déduire, et après [...], ne pas prolonger l\'attribution du propos précédent sans nouveau nom annoncé. Ne résume pas et ne cite pas ces marques (son coupé, pause, passage non transcrit).',
+      '9. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
+      '10. Une recommandation, une proposition, une revendication, un conseil ou un avis n\'est ni une décision ni une action : rapporte-le comme tel (« X propose de… », « un intervenant recommande… »), dans la rubrique prévue pour cela s\'il y en a une. Une décision ou une action n\'existe que si les participants eux-mêmes la prennent ou s\'engagent à la faire pendant l\'enregistrement. « Il faut que l\'État fasse… » est une proposition. Un débat, une émission ou une conférence n\'en contient en général aucune.',
+      '11. « Responsable non précisé » ne s\'emploie que pour une action dont le responsable n\'est pas nommé, jamais pour une recommandation, une proposition ou un propos.',
+      '12. Questions restées ouvertes : seulement des questions réellement posées dans l\'enregistrement et restées sans réponse, jamais une question reformulée ou déduite par toi, ni une question rhétorique ; 5 au maximum.',
+      '13. Ne crée jamais de section vide : une section n\'apparaît que si le texte contient de quoi la remplir. En particulier, pas de section « Décisions et actions » s\'il n\'y a ni décision ni action.',
+      '14. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».'
     ].join('\n');
 
+    // Structure du résumé « libre » (aucun canevas choisi).
     var STRUCTURE_RESUME = [
       'Structure :',
       '- d\'abord 2 ou 3 phrases de vue d\'ensemble ;',
       '- puis une ligne « Points clés : » suivie des points clés en liste ;',
       '- puis, seulement s\'il y en a, une ligne « Décisions et actions : » suivie de la liste : uniquement ce que les participants ont décidé ou se sont engagés à faire ; pour chaque action, indique qui en est responsable (ou « responsable non précisé ») et l\'échéance si elle est dite ;',
       '- puis, seulement s\'il y en a, une ligne « Recommandations et propositions : » suivie de la liste ; indique qui les fait seulement si son nom est dit, sinon « un intervenant » ;',
-      '- puis, seulement s\'il y en a, une ligne « Questions restées ouvertes : » suivie de la liste : uniquement les vraies questions posées et restées sans réponse à la fin de l\'enregistrement (pas les questions rhétoriques, ni celles auxquelles quelqu\'un a répondu), 5 au maximum, les plus importantes.'
+      '- puis, seulement s\'il y en a, une ligne « Questions restées ouvertes : » suivie de la liste (voir la règle 12), les plus importantes.'
     ].join('\n');
 
-    var CONSIGNES_RESUME = [
-      'Tu résumes, en français, la transcription automatique d\'un enregistrement (une réunion, une conférence, un échange…).',
-      '',
-      CONSIGNES_COMMUNES,
-      '11. Longueur : environ 10 % du texte, 300 mots au maximum.',
-      '',
-      STRUCTURE_RESUME
-    ].join('\n');
+    var FORMAT_NOTES = 'Écris chaque rubrique sur une ligne (par exemple « Sujets abordés : ») suivie de sa liste. Chaque élément de liste commence par sa minute approximative entre crochets, par exemple « - [~min 23] … », estimée d\'après les minutes de début et de fin indiquées. Garde dans chaque élément l\'auteur du propos (« selon X ») tel qu\'il est établi dans le morceau.';
 
     var RUBRIQUES_INTERMEDIAIRES = [
       'Rubriques possibles, dans cet ordre, chacune seulement s\'il y a de quoi la remplir :',
-      'Sujets abordés ; Faits et chiffres cités (chacun avec qui le cite : « selon X » ou « selon un intervenant ») ; Décisions (prises par les participants eux-mêmes) ; Actions (quoi, qui — seulement si son nom est dit, sinon « responsable non précisé » —, échéance si elle est dite) ; Recommandations et propositions (avec qui les fait si son nom est dit, sinon « un intervenant ») ; Questions restées sans réponse dans le morceau (pas les questions rhétoriques) ; Passages confus.',
-      'Écris chaque rubrique sur une ligne (par exemple « Décisions : ») suivie de sa liste. Chaque élément de liste commence par sa minute approximative entre crochets, par exemple « - [~min 23] … », estimée d\'après les minutes de début et de fin indiquées.'
+      'Sujets abordés ; Faits et chiffres cités (chacun avec qui le cite : « selon X » ou « selon un intervenant », et ce à quoi il se rapporte) ; Décisions (prises par les participants eux-mêmes) ; Actions (quoi, qui — seulement si son nom est dit, sinon « responsable non précisé » —, échéance si elle est dite) ; Recommandations et propositions (avec qui les fait si son nom est dit, sinon « un intervenant ») ; Questions restées sans réponse dans le morceau (réellement posées, pas les questions rhétoriques) ; Passages confus.',
+      FORMAT_NOTES
     ].join('\n');
 
-    var CONSIGNES_MORCEAU = [
-      'Tu prépares, en français, le résumé intermédiaire d\'un morceau d\'une longue transcription automatique (réunion, conférence…). Ces notes serviront ensuite à écrire le résumé final.',
-      'Le morceau peut commencer ou finir au milieu d\'un échange : ne conclus rien sur ce qui n\'est pas dans le morceau. Tant qu\'aucun nom n\'est donné dans le morceau, l\'orateur est « un intervenant », même si le sujet ou le ton rappelle quelqu\'un.',
-      '',
-      CONSIGNES_COMMUNES,
-      '11. Longueur : 200 mots au maximum.',
-      '',
-      RUBRIQUES_INTERMEDIAIRES
-    ].join('\n');
+    // ---------- Canevas de résumé (étape 15) ----------
+    // Un canevas = un nom, des rubriques (« Titre : ce qu'elle contient ») et des consignes particulières.
+    // Il s'applique au résumé simple et au résumé long (notes de chaque tranche et synthèse finale).
+    // Les canevas fournis sont modifiables (avec retour à la version d'origine) ; on peut en créer d'autres.
+    var CANEVAS_FOURNIS = [
+      {
+        id: 'reunion', nom: 'Réunion',
+        rubriques: [
+          'Objet : le but de la réunion, en une ou deux phrases',
+          'Participants : ceux dont le nom est dit, avec leur rôle s\'il est dit',
+          'Points abordés : chaque sujet avec l\'essentiel de ce qui en a été dit (« selon X »)',
+          'Décisions : seulement celles prises par les participants eux-mêmes',
+          'Actions : quoi, qui (ou « responsable non précisé »), échéance si elle est dite',
+          'Recommandations et propositions : avec qui les fait si son nom est dit, sinon « un intervenant »',
+          'Points en suspens : questions réellement posées et restées sans réponse, 5 au maximum'
+        ],
+        consignes: ''
+      },
+      {
+        id: 'conference', nom: 'Conférence',
+        rubriques: [
+          'Sujet : le thème de la conférence, en une ou deux phrases',
+          'Orateur : s\'il est nommé, avec son rôle s\'il est dit',
+          'Thèses principales : ce que l\'orateur cherche à montrer',
+          'Arguments et exemples : à l\'appui de chaque thèse',
+          'Faits et chiffres cités : chacun avec qui le cite et ce à quoi il se rapporte, dans la même phrase',
+          'Recommandations : rapportées comme des recommandations de l\'orateur, jamais comme des décisions',
+          'Questions du public : seulement celles réellement posées, avec la réponse donnée',
+          'À retenir : 3 à 5 points essentiels'
+        ],
+        consignes: 'Une conférence ne contient en général ni décision ni action.'
+      },
+      {
+        id: 'debat', nom: 'Débat / émission',
+        rubriques: [
+          'Sujet : le thème du débat ou de l\'émission, en une ou deux phrases',
+          'Intervenants : ceux dont le nom est dit, animateur compris, avec leur rôle s\'il est dit',
+          'Position de chaque intervenant : pour chacun, animateur compris, ses opinions et ses arguments (« selon X »). Pour l\'animateur, distingue ses opinions de ses questions : une question n\'est pas une opinion',
+          'Points d\'accord : seulement ceux exprimés par les intervenants eux-mêmes, avec qui est d\'accord avec qui',
+          'Points de désaccord : qui s\'oppose à qui, et sur quoi',
+          'Faits et chiffres cités : chacun avec qui le cite et ce à quoi il se rapporte (lieu, événement, date), dans la même phrase',
+          'À retenir : 3 à 5 points essentiels'
+        ],
+        consignes: 'L\'animateur est un intervenant à part entière. Pas de rubrique « Décisions et actions » ni de « responsable » : un débat ne décide rien. Chaque affirmation ou chiffre est rapporté « selon X » (ou « selon un intervenant »), jamais comme un fait.'
+      }
+    ];
+    var NOM_STOCKAGE_CANEVAS = 'transcripteur_canevas';                 // { modifies: { id: { nom, rubriques, consignes } }, perso: [canevas] }
+    var NOM_STOCKAGE_CHOIX_CANEVAS = 'transcripteur_canevas_choisi';    // id du dernier canevas choisi, ou « libre »
+
+    function lireReglagesCanevas() {
+      var valeur = null;
+      try { valeur = JSON.parse(localStorage.getItem(NOM_STOCKAGE_CANEVAS) || 'null'); } catch (e) {}
+      return {
+        modifies: valeur && valeur.modifies && typeof valeur.modifies === 'object' ? valeur.modifies : {},
+        perso: valeur && Array.isArray(valeur.perso) ? valeur.perso : []
+      };
+    }
+
+    function ecrireReglagesCanevas(reglages) {
+      try { localStorage.setItem(NOM_STOCKAGE_CANEVAS, JSON.stringify(reglages)); return true; } catch (e) { return false; }
+    }
+
+    // Tous les canevas : les fournis (avec leurs modifications), puis les canevas créés.
+    function listeCanevas() {
+      var reglages = lireReglagesCanevas();
+      return CANEVAS_FOURNIS.map(function (fourni) {
+        var modif = reglages.modifies[fourni.id];
+        return Object.assign({}, fourni, modif || {}, { fourni: true, modifie: !!modif });
+      }).concat(reglages.perso.map(function (perso) { return Object.assign({}, perso, { fourni: false, modifie: false }); }));
+    }
+
+    function trouverCanevas(id) {
+      return listeCanevas().filter(function (c) { return c.id === id; })[0] || null;
+    }
+
+    // Version d'un canevas : empreinte de son contenu (change à chaque modification).
+    function versionCanevas(canevas) {
+      return empreinteTexte(JSON.stringify([canevas.nom, canevas.rubriques, canevas.consignes || '']));
+    }
+
+    function lireChoixCanevas() {
+      var choix = 'libre';
+      try { choix = localStorage.getItem(NOM_STOCKAGE_CHOIX_CANEVAS) || 'libre'; } catch (e) {}
+      return choix === 'libre' || trouverCanevas(choix) ? choix : 'libre';
+    }
+
+    function ecrireChoixCanevas(choix) {
+      try { localStorage.setItem(NOM_STOCKAGE_CHOIX_CANEVAS, choix); } catch (e) {}
+    }
+
+    // Copie du canevas gardée avec le résumé (et dans l'export de diagnostic).
+    function photoCanevas(canevas) {
+      if (!canevas) return null;
+      return { id: canevas.id, nom: canevas.nom, rubriques: canevas.rubriques.slice(), consignes: canevas.consignes || '',
+        fourni: canevas.fourni, modifie: canevas.modifie, version: versionCanevas(canevas) };
+    }
+
+    function texteRubriquesCanevas(canevas) {
+      return canevas.rubriques.map(function (r) { return '- ' + r; }).join('\n') +
+        (canevas.consignes ? '\nConsignes particulières de ce canevas : ' + canevas.consignes : '');
+    }
+
+    function structureCanevas(canevas) {
+      if (!canevas) return STRUCTURE_RESUME;
+      return [
+        'Structure : suis le canevas « ' + canevas.nom + ' ». Écris chaque rubrique sur une ligne (son titre suivi de « : »), puis son contenu ou sa liste, dans cet ordre. Une rubrique n\'apparaît que s\'il y a de quoi la remplir ; n\'ajoute aucune rubrique hors du canevas.',
+        'Rubriques (titre : ce qu\'elle contient) :',
+        texteRubriquesCanevas(canevas)
+      ].join('\n');
+    }
+
+    function rubriquesIntermediaires(canevas) {
+      if (!canevas) return RUBRIQUES_INTERMEDIAIRES;
+      return [
+        'Ces notes serviront à écrire un résumé selon le canevas « ' + canevas.nom + ' ». Rubriques possibles, dans cet ordre, chacune seulement s\'il y a de quoi la remplir (titre : ce qu\'elle contient) :',
+        texteRubriquesCanevas(canevas),
+        '- Passages confus',
+        FORMAT_NOTES
+      ].join('\n');
+    }
+
+    // Le texte envoyé au modèle : chaque repère technique (« [… pause de 5 min …] », « [… passage non transcrit,
+    // 22:59 à 23:27 …] »…) est remplacé par « [...] », expliqué dans les règles (règle 8).
+    function texteEnvoyeAuResume(texte) {
+      return texte.replace(/\[…[^\]]*…\]/g, '[...]');
+    }
+
+    var INTRODUCTION_RESUME = 'Tu résumes, en français, la transcription automatique d\'un enregistrement (une réunion, une conférence, un débat…).';
+
+    function consignesResume(canevas) {
+      return [INTRODUCTION_RESUME, '', CONSIGNES_COMMUNES, 'Longueur : environ 10 % du texte, 300 mots au maximum' +
+        (canevas ? ' (davantage si le canevas a beaucoup de rubriques à remplir, 500 mots au maximum).' : '.'), '', structureCanevas(canevas)].join('\n');
+    }
+
+    function consignesMorceau(canevas) {
+      return [
+        'Tu prépares, en français, le résumé intermédiaire d\'un morceau d\'une longue transcription automatique (réunion, conférence, débat…). Ces notes serviront ensuite à écrire le résumé final.',
+        'Le morceau peut commencer ou finir au milieu d\'un échange : ne conclus rien sur ce qui n\'est pas dans le morceau. Tant qu\'aucun nom n\'est donné dans le morceau, l\'orateur est « un intervenant », même si le sujet ou le ton rappelle quelqu\'un.',
+        '',
+        CONSIGNES_COMMUNES,
+        'Longueur : 200 mots au maximum' + (canevas ? ' (250 si le canevas a beaucoup de rubriques).' : '.'),
+        '',
+        rubriquesIntermediaires(canevas)
+      ].join('\n');
+    }
 
     var REGLES_ASSEMBLAGE = [
       'Règles d\'assemblage :',
       'A. N\'utilise que ce qui figure dans les résumés intermédiaires : n\'ajoute rien.',
-      'B. Fusionne les points qui reviennent dans plusieurs morceaux : chacun ne doit apparaître qu\'une fois. Ne fusionne jamais deux points attribués à des personnes différentes, et garde l\'attribution exacte de chacun (« selon X »).',
+      'B. Fusionne les points qui reviennent dans plusieurs morceaux : chacun ne doit apparaître qu\'une fois. Ne fusionne jamais deux points attribués à des personnes différentes, et garde l\'attribution exacte de chacun (« selon X »). En fusionnant, garde chaque chiffre avec ce à quoi il se rapporte.',
       'C. Si une décision, un chiffre, une date ou une échéance change au cours de l\'enregistrement, la version la plus tardive (minute la plus grande) est la version finale ; mentionne l\'ancienne entre parenthèses, par exemple « livraison le 12 mars (d\'abord prévue le 5 mars) ».',
       'D. Une question en suspens dans un morceau mais traitée plus loin n\'est plus une question ouverte. Elle ne devient une décision que si les participants eux-mêmes la tranchent ; la réponse ou l\'avis d\'un intervenant n\'est pas une décision.',
       'E. Garde une personne comme auteur d\'un propos, d\'un chiffre ou d\'une proposition, ou comme responsable d\'une action, seulement si un résumé intermédiaire la nomme explicitement pour ce point précis. Ne déduis jamais une attribution à partir d\'un autre point ou d\'un autre morceau ; sinon, écris « un intervenant » (ou, pour une action seulement, « responsable non précisé »).',
       'F. Une recommandation ou une proposition reste une recommandation ou une proposition, même si elle revient plusieurs fois ou si plusieurs intervenants la soutiennent.'
     ].join('\n');
 
-    function consignesSynthese(motsMax) {
+    function consignesSynthese(motsMax, canevas) {
       return [
-        'Tu écris, en français, le résumé final d\'une longue transcription automatique (réunion, conférence…), à partir des résumés intermédiaires de ses morceaux, donnés dans l\'ordre chronologique.',
+        'Tu écris, en français, le résumé final d\'une longue transcription automatique (réunion, conférence, débat…), à partir des résumés intermédiaires de ses morceaux, donnés dans l\'ordre chronologique.',
         '',
         CONSIGNES_COMMUNES,
-        '11. Longueur : ' + motsMax + ' mots au maximum. Ne recopie pas les minutes « [~min …] ».',
+        'Longueur : ' + (canevas ? Math.round(motsMax * 1.3) : motsMax) + ' mots au maximum. Ne recopie pas les minutes « [~min …] ».',
         '',
         REGLES_ASSEMBLAGE,
         '',
-        STRUCTURE_RESUME
+        structureCanevas(canevas)
       ].join('\n');
     }
 
-    var CONSIGNES_GROUPE = [
-      'Tu fusionnes, en français, les résumés intermédiaires consécutifs d\'une partie d\'une longue transcription automatique en un seul résumé intermédiaire. Il servira ensuite, avec les autres parties, à écrire le résumé final.',
-      '',
-      CONSIGNES_COMMUNES,
-      '11. Longueur : 300 mots au maximum.',
-      '',
-      REGLES_ASSEMBLAGE,
-      '',
-      RUBRIQUES_INTERMEDIAIRES.replace('estimée d\'après les minutes de début et de fin indiquées', 'reprise des résumés intermédiaires')
-    ].join('\n');
+    function consignesGroupe(canevas) {
+      return [
+        'Tu fusionnes, en français, les résumés intermédiaires consécutifs d\'une partie d\'une longue transcription automatique en un seul résumé intermédiaire. Il servira ensuite, avec les autres parties, à écrire le résumé final.',
+        '',
+        CONSIGNES_COMMUNES,
+        'Longueur : 300 mots au maximum.',
+        '',
+        REGLES_ASSEMBLAGE,
+        '',
+        rubriquesIntermediaires(canevas).replace('estimée d\'après les minutes de début et de fin indiquées', 'reprise des résumés intermédiaires')
+      ].join('\n');
+    }
 
     function nomCourtModele(modele) { return (modele || '').replace(/^openai\//, ''); }
 
@@ -3853,14 +4029,15 @@
     }
 
     // Résumé simple (texte court) : renvoie { texte, modele, secours }.
-    function demanderResume(texte) {
+    function demanderResume(texte, canevas) {
+      var consignes = consignesResume(canevas);
       return verifierCleEtConnexion().then(function (cle) {
-        return appelerModeleResume(MODELE_RESUME, CONSIGNES_RESUME, 'Transcription à résumer :\n\n' + texte, cle).then(function (resultat) {
+        return appelerModeleResume(MODELE_RESUME, consignes, 'Transcription à résumer :\n\n' + texte, cle).then(function (resultat) {
           resultat.secours = false;
           return resultat;
         }, function (erreur) {
           if (!erreur.modeleIndisponible) throw erreur;
-          return appelerModeleResume(MODELE_RESUME_SECOURS, CONSIGNES_RESUME, 'Transcription à résumer :\n\n' + texte, cle).then(function (resultat) {
+          return appelerModeleResume(MODELE_RESUME_SECOURS, consignes, 'Transcription à résumer :\n\n' + texte, cle).then(function (resultat) {
             resultat.secours = true;
             return resultat;
           });
@@ -3946,7 +4123,7 @@
         var finMin = i + 1 < nombre ? minutesApprox(positions[i + 1], vitesse) : dureeTotale;
         var contenu = 'Morceau ' + (i + 1) + ' sur ' + nombre + ', d\'environ la minute ' + debutMin + ' à la minute ' + finMin +
           ' (sur environ ' + dureeTotale + ' min).\n\n' + morceaux[i];
-        return appelerAvecQuota(travail, CONSIGNES_MORCEAU, contenu, JETONS_MAX_REPONSE_MORCEAU,
+        return appelerAvecQuota(travail, consignesMorceau(travail.canevas), contenu, JETONS_MAX_REPONSE_MORCEAU,
           'morceau ' + (i + 1) + ' sur ' + nombre + ' (minutes ' + debutMin + ' à ' + finMin + ')').then(function (resultat) {
           etat.morceaux[i] = { texte: resultat.texte, modele: resultat.modele, debutMin: debutMin, finMin: finMin };
           travail.sauver(etat);
@@ -3970,7 +4147,7 @@
           var membres = etat.morceaux.slice(g * MORCEAUX_PAR_GROUPE, (g + 1) * MORCEAUX_PAR_GROUPE);
           var contenu = 'Résumés intermédiaires consécutifs à fusionner (partie ' + (g + 1) + ' sur ' + nombreGroupes + ') :\n\n' +
             membres.map(function (m, k) { return blocIntermediaire(m, 'Morceau ' + (g * MORCEAUX_PAR_GROUPE + k + 1) + ' sur ' + nombre); }).join('\n\n');
-          return appelerAvecQuota(travail, CONSIGNES_GROUPE, contenu, JETONS_MAX_REPONSE_RESUME,
+          return appelerAvecQuota(travail, consignesGroupe(travail.canevas), contenu, JETONS_MAX_REPONSE_RESUME,
             'regroupement ' + (g + 1) + ' sur ' + nombreGroupes).then(function (resultat) {
             etat.groupes[g] = { texte: resultat.texte, modele: resultat.modele,
               debutMin: membres[0].debutMin, finMin: membres[membres.length - 1].finMin };
@@ -3985,7 +4162,7 @@
 
       return etapeMorceau(0).then(etapeGroupes).then(function (blocs) {
         var contenu = 'Résumés intermédiaires, dans l\'ordre chronologique (enregistrement d\'environ ' + dureeTotale + ' min) :\n\n' + blocs.join('\n\n');
-        return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source)), contenu,
+        return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas), contenu,
           JETONS_MAX_REPONSE_RESUME, 'synthèse finale');
       }).then(function (resultat) {
         return {
@@ -4020,6 +4197,7 @@
       var texteDesTranches = document.getElementById('texte-tranches-resume' + s);
       var boutonRefaire = document.getElementById('bouton-refaire-resume' + s);
       var boutonResumer = document.querySelector('#actions-transcription' + s + ' [data-action="resumer"]');
+      var choixCanevas = document.querySelector('#actions-transcription' + s + ' [data-choix-canevas]');
       var enCours = false;
       var resumeAffiche = null;
       var etatLong = null;   // résumé long interrompu, gardé en mémoire pour la reprise
@@ -4031,12 +4209,30 @@
       function boutonsActifs(actifs) {
         boutonResumer.disabled = !actifs;
         boutonRefaire.disabled = !actifs;
+        choixCanevas.disabled = !actifs;
+      }
+
+      // Clé du choix d'un résumé affiché (« libre », ou id du canevas) ; undefined pour un résumé d'avant l'étape 15.
+      function choixDuResume(resume) {
+        if (!resume || !('canevas' in resume)) return undefined;
+        return resume.canevas ? resume.canevas.id : 'libre';
+      }
+
+      // Si le résumé affiché a été fait avec un autre canevas que celui choisi, « Résumer » en refait un.
+      function autreCanevasChoisi() {
+        return !!resumeAffiche && choixDuResume(resumeAffiche) !== choixCanevas.value;
+      }
+
+      function majBoutonResumer() {
+        if (enCours) return;
+        boutonResumer.textContent = !resumeAffiche ? '📝 Résumer' : (autreCanevasChoisi() ? '📝 Résumer avec ce canevas' : '📝 Voir le résumé ↓');
       }
 
       function afficher(resume) {
         resumeAffiche = resume;
         texte.textContent = resume ? resume.texte : '';
         var details = resume ? ['Résumé du ' + formaterDateHeure(resume.date), nomCourtModele(resume.modele)] : [];
+        if (resume && 'canevas' in resume) details.push(resume.canevas ? 'Canevas : ' + resume.canevas.nom + (resume.canevas.modifie ? ' (modifié)' : '') : 'Résumé libre');
         if (resume && resume.morceaux) details.push(resume.morceaux.length + ' tranches');
         if (resume && resume.detailModeles) details.push(resume.detailModeles);
         infos.textContent = details.join(' · ');
@@ -4046,7 +4242,7 @@
         boutonRefaire.hidden = !resume;
         boutonRefaire.textContent = 'Refaire le résumé';
         boutonRefaire.dataset.mode = 'refaire';
-        boutonResumer.textContent = resume ? '📝 Voir le résumé ↓' : '📝 Résumer';
+        majBoutonResumer();
         zone.hidden = !resume && !message.textContent;
       }
 
@@ -4081,6 +4277,9 @@
         if (mode === 'premier' && texte.textContent) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
         zone.hidden = false;
         var source = options.lireSource();
+        var canevas = choixCanevas.value === 'libre' ? null : trouverCanevas(choixCanevas.value);
+        var photo = photoCanevas(canevas);
+        var texteEnvoye = texteEnvoyeAuResume(transcription);
         if (transcription.length > LONGUEUR_MAX_RESUME_LONG) {
           afficherMessageDans(message, 'Texte trop long pour le résumé (environ ' + formaterDureeLongue(dureeEstimeeTexte(transcription, source)) +
             ', maximum environ 4 h).', 'erreur');
@@ -4092,7 +4291,8 @@
         var promesseEntree = options.lirePromesseEntree(); // capturée maintenant : l'entrée de CE texte
         var passages = options.lirePassagesMuets() || [];
         var precedent = resumeAffiche; // remis à l'écran si le nouveau résumé échoue
-        var empreinte = empreinteTexte(transcription);
+        // Une reprise n'est possible qu'avec le même texte ET le même canevas dans la même version.
+        var empreinte = empreinteTexte(transcription) + '|' + (photo ? photo.id + ':' + photo.version : 'libre');
         enCours = true;
         boutonsActifs(false);
         afficher(null);
@@ -4109,7 +4309,7 @@
 
         var calcul;
         if (!long) {
-          calcul = demanderResume(transcription);
+          calcul = demanderResume(texteEnvoye, canevas);
         } else {
           calcul = Promise.all([verifierCleEtConnexion(), mode === 'refaire' ? null : lireEtatSauve(promesseEntree, empreinte)])
             .then(function (resultats) {
@@ -4119,19 +4319,19 @@
               etatLong = etat;
               var dejaFaits = etat.morceaux.filter(function (m) { return m; }).length;
               travailActuel = {
-                cle: resultats[0], etat: etat, essais: 0, rythme: null, annule: false,
+                cle: resultats[0], etat: etat, essais: 0, rythme: null, annule: false, canevas: canevas,
                 sauver: sauverEtat,
                 suivi: function (texteSuivi) {
                   if (monJeton === jeton) afficherMessageDans(message, texteSuivi + (dejaFaits ? ' (reprise : ' + dejaFaits + ' déjà faits)' : ''), '');
                 }
               };
-              return resumerTexteLong(transcription, source, travailActuel);
+              return resumerTexteLong(texteEnvoye, source, travailActuel);
             });
         }
 
         calcul.then(function (resultat) {
           var alerte = ligneAlerteResume(passages);
-          var resume = { texte: (alerte ? alerte + '\n\n' : '') + resultat.texte, date: Date.now(), modele: resultat.modele };
+          var resume = { texte: (alerte ? alerte + '\n\n' : '') + resultat.texte, date: Date.now(), modele: resultat.modele, canevas: photo };
           if (resultat.morceaux) resume.morceaux = resultat.morceaux;
           if (resultat.detailModeles) resume.detailModeles = resultat.detailModeles;
           var sauvegarde = Promise.resolve(promesseEntree).then(function (id) {
@@ -4176,7 +4376,8 @@
         });
       }
 
-      boutonResumer.addEventListener('click', function () { lancer('premier'); });
+      boutonResumer.addEventListener('click', function () { lancer(autreCanevasChoisi() ? 'refaire' : 'premier'); });
+      choixCanevas.addEventListener('change', majBoutonResumer);
       boutonRefaire.addEventListener('click', function () { lancer(boutonRefaire.dataset.mode || 'refaire'); });
 
       return {
@@ -4188,7 +4389,8 @@
           afficherMessageDans(message, '', '');
           afficher(resume);
         },
-        enCours: function () { return enCours; }
+        enCours: function () { return enCours; },
+        majBoutonResumer: majBoutonResumer
       };
     }
 
@@ -4216,6 +4418,146 @@
       lirePromesseEntree: function () { return entreeDetail ? entreeDetail.id : null; },
       occupe: function () { return transcriptionHistoriqueEnCours; }
     });
+
+    // ---------- Canevas : choix au moment du résumé, et section des Réglages ----------
+    var cadresResume = [cadreResumeEnregistrement, cadreResumeImport, cadreResumeHistorique];
+    var listeCanevasReglages = document.getElementById('liste-canevas');
+    var formulaireCanevas = document.getElementById('formulaire-canevas');
+    var champNomCanevas = document.getElementById('champ-nom-canevas');
+    var champRubriquesCanevas = document.getElementById('champ-rubriques-canevas');
+    var champConsignesCanevas = document.getElementById('champ-consignes-canevas');
+    var messageCanevas = document.getElementById('message-canevas');
+
+    // Remplit les trois listes de choix (Enregistrer, Importer, Historique) avec le dernier choix mémorisé.
+    function remplirChoixCanevas() {
+      var choix = lireChoixCanevas();
+      var canevas = listeCanevas();
+      document.querySelectorAll('[data-choix-canevas]').forEach(function (liste) {
+        liste.textContent = '';
+        var libre = document.createElement('option');
+        libre.value = 'libre';
+        libre.textContent = 'Laisser l\'IA résumer librement';
+        liste.appendChild(libre);
+        canevas.forEach(function (c) {
+          var option = document.createElement('option');
+          option.value = c.id;
+          option.textContent = 'Canevas : ' + c.nom + (c.modifie ? ' (modifié)' : '');
+          liste.appendChild(option);
+        });
+        liste.value = choix;
+      });
+      cadresResume.forEach(function (cadre) { cadre.majBoutonResumer(); });
+    }
+
+    document.querySelectorAll('[data-choix-canevas]').forEach(function (liste) {
+      liste.addEventListener('change', function () {
+        ecrireChoixCanevas(liste.value);
+        document.querySelectorAll('[data-choix-canevas]').forEach(function (autre) { if (autre !== liste) autre.value = liste.value; });
+        cadresResume.forEach(function (cadre) { cadre.majBoutonResumer(); });
+      });
+    });
+
+    function titreRubrique(rubrique) { return rubrique.split(' : ')[0]; }
+
+    function afficherListeCanevas() {
+      listeCanevasReglages.textContent = '';
+      listeCanevas().forEach(function (c) {
+        var ligne = document.createElement('div');
+        ligne.className = 'ligne-canevas';
+        var titre = document.createElement('div');
+        titre.className = 'titre-canevas';
+        var nom = document.createElement('span');
+        nom.textContent = c.nom;
+        var etiquette = document.createElement('span');
+        etiquette.className = 'etiquette-resume';
+        etiquette.textContent = c.fourni ? (c.modifie ? 'fourni, modifié' : 'fourni') : 'créé par toi';
+        titre.appendChild(nom);
+        titre.appendChild(etiquette);
+        var rubriques = document.createElement('p');
+        rubriques.className = 'infos';
+        rubriques.textContent = c.rubriques.map(titreRubrique).join(' ; ');
+        var boutons = document.createElement('div');
+        boutons.className = 'boutons-canevas';
+        var modifier = document.createElement('button');
+        modifier.type = 'button';
+        modifier.className = 'bouton-secondaire';
+        modifier.textContent = 'Modifier';
+        modifier.addEventListener('click', function () { ouvrirFormulaireCanevas(c); });
+        boutons.appendChild(modifier);
+        if (!c.fourni || c.modifie) {
+          var effacer = document.createElement('button');
+          effacer.type = 'button';
+          effacer.className = 'bouton-danger';
+          effacer.textContent = c.fourni ? 'Revenir à la version d\'origine' : 'Supprimer';
+          effacer.addEventListener('click', function () {
+            demanderConfirmation(effacer, c.fourni ? 'Confirmer : version d\'origine ?' : 'Confirmer : supprimer ?', function () {
+              var reglages = lireReglagesCanevas();
+              if (c.fourni) delete reglages.modifies[c.id];
+              else reglages.perso = reglages.perso.filter(function (p) { return p.id !== c.id; });
+              if (!ecrireReglagesCanevas(reglages)) { afficherMessageDans(messageCanevas, 'Impossible d\'enregistrer ce changement.', 'erreur'); return; }
+              // Un canevas supprimé qui était le dernier choix : lireChoixCanevas revient d'elle-même au résumé libre.
+              formulaireCanevas.hidden = true;
+              afficherMessageDans(messageCanevas, c.fourni ? '« ' + c.nom + ' » est revenu à sa version d\'origine.' : 'Canevas « ' + c.nom + ' » supprimé.', 'succes');
+              rafraichirCanevas();
+            });
+          });
+          boutons.appendChild(effacer);
+        }
+        ligne.appendChild(titre);
+        ligne.appendChild(rubriques);
+        ligne.appendChild(boutons);
+        listeCanevasReglages.appendChild(ligne);
+      });
+    }
+
+    function rafraichirCanevas() {
+      afficherListeCanevas();
+      remplirChoixCanevas();
+    }
+
+    function ouvrirFormulaireCanevas(canevas) {
+      formulaireCanevas.dataset.id = canevas ? canevas.id : '';
+      champNomCanevas.value = canevas ? canevas.nom : '';
+      champRubriquesCanevas.value = canevas ? canevas.rubriques.join('\n') : '';
+      champConsignesCanevas.value = canevas ? (canevas.consignes || '') : '';
+      formulaireCanevas.hidden = false;
+      afficherMessageDans(messageCanevas, '', '');
+      formulaireCanevas.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      champNomCanevas.focus();
+    }
+
+    document.getElementById('bouton-creer-canevas').addEventListener('click', function () { ouvrirFormulaireCanevas(null); });
+    document.getElementById('bouton-annuler-canevas').addEventListener('click', function () {
+      formulaireCanevas.hidden = true;
+      afficherMessageDans(messageCanevas, '', '');
+    });
+
+    document.getElementById('bouton-enregistrer-canevas').addEventListener('click', function () {
+      var nom = champNomCanevas.value.trim();
+      var rubriques = champRubriquesCanevas.value.split('\n').map(function (l) { return l.replace(/^\s*[-•*]\s*/, '').trim(); }).filter(Boolean);
+      var consignes = champConsignesCanevas.value.trim();
+      if (!nom) { afficherMessageDans(messageCanevas, 'Donne un nom au canevas.', 'erreur'); return; }
+      if (!rubriques.length) { afficherMessageDans(messageCanevas, 'Ajoute au moins une rubrique (une par ligne).', 'erreur'); return; }
+      var id = formulaireCanevas.dataset.id;
+      var reglages = lireReglagesCanevas();
+      var fourni = CANEVAS_FOURNIS.filter(function (f) { return f.id === id; })[0];
+      var contenu = { nom: nom, rubriques: rubriques, consignes: consignes };
+      if (fourni) {
+        var identique = JSON.stringify([fourni.nom, fourni.rubriques, fourni.consignes]) === JSON.stringify([nom, rubriques, consignes]);
+        if (identique) delete reglages.modifies[id]; else reglages.modifies[id] = contenu;
+      } else if (id) {
+        reglages.perso = reglages.perso.map(function (p) { return p.id === id ? Object.assign({ id: id }, contenu) : p; });
+      } else {
+        id = 'perso-' + Date.now();
+        reglages.perso.push(Object.assign({ id: id }, contenu));
+      }
+      if (!ecrireReglagesCanevas(reglages)) { afficherMessageDans(messageCanevas, 'Impossible d\'enregistrer le canevas sur ce téléphone.', 'erreur'); return; }
+      formulaireCanevas.hidden = true;
+      afficherMessageDans(messageCanevas, 'Canevas « ' + nom + ' » enregistré.', 'succes');
+      rafraichirCanevas();
+    });
+
+    rafraichirCanevas();
 
     // ---------- Historique (stockage IndexedDB sur le téléphone) ----------
     // Deux « magasins » dans la base : les textes (petits, listés souvent) et les audios (gros, lus à la demande).
@@ -4902,6 +5244,15 @@
           passagesSignales: diagnostic ? (diagnostic.passagesSignales || diagnostic.passagesAbimes || []) : [],
           passagesRecuperes: diagnostic ? (diagnostic.passagesRecuperes || []) : [],
           texteFinal: entree.texte || '',
+          // Résumé, avec le canevas utilisé (copie et version) et les résumés par tranche (résumé long).
+          resume: entree.resume ? {
+            date: new Date(entree.resume.date).toISOString(),
+            modele: entree.resume.modele || null,
+            detailModeles: entree.resume.detailModeles || null,
+            canevas: 'canevas' in entree.resume ? (entree.resume.canevas || 'libre') : 'inconnu (résumé fait avant l\'étape 15)',
+            texte: entree.resume.texte,
+            tranches: entree.resume.morceaux || null
+          } : null,
           appels: diagnostic ? diagnostic.appels : []
         };
         var d = new Date(entree.date);
