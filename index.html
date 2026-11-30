@@ -499,7 +499,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '14 quater (v12)';
+    var VERSION_APPLI = '14 quinquies (v13)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -1540,12 +1540,11 @@
       return 'webm';
     }
 
-    // Envoie un fichier audio à Groq et renvoie (via une promesse) le texte nettoyé :
-    // { texte, texteContexte, coupeContexte, abimes } (voir nettoyerTranscription).
-    // filtrage (facultatif) : { passagesMuets, decalage } pour retirer ce que Whisper invente sur les
-    // passages sans son et y mettre un repère ; decalage = position du morceau dans l'enregistrement (s).
+    // Envoie un fichier audio à Groq et renvoie (via une promesse) sa réponse analysée, phrases abîmées
+    // déjà reconstituées (voir reparerSegmentsAbimes) : { text, duration, segments: [...] }, ou null.
+    // debutSecondes : position du son envoyé dans l'enregistrement (s), pour le diagnostic.
     // appel (facultatif) : fiche de diagnostic, complétée avec ce qui est envoyé et la réponse brute de Groq.
-    function transcrireAvecWhisper(fichierAudio, nomFichier, contexte, filtrage, appel) {
+    function transcrireAvecWhisper(fichierAudio, nomFichier, contexte, debutSecondes, appel) {
       appel = appel || {};
       var cle = lireCleGroq();
       if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé API Groq dans Réglages.'));
@@ -1567,7 +1566,7 @@
         date: new Date().toISOString(),
         fichier: nomFichier,
         tailleOctets: fichierAudio.size,
-        debutSecondes: filtrage ? filtrage.decalage : 0,
+        debutSecondes: debutSecondes || 0,
         modele: MODELE_WHISPER,
         langue: LANGUE_TRANSCRIPTION,
         temperature: 0,
@@ -1589,9 +1588,7 @@
           var donnees = null;
           try { donnees = JSON.parse(corps); } catch (e) {}
           if (reponse.ok) {
-            return reparerSegmentsAbimes(donnees, appel).then(function () {
-              return nettoyerTranscription(donnees, filtrage ? filtrage.passagesMuets : [], filtrage ? filtrage.decalage : 0);
-            });
+            return reparerSegmentsAbimes(donnees, appel).then(function () { return donnees; });
           }
           var detail = donnees && donnees.error && donnees.error.message ? donnees.error.message : '';
           if (reponse.status === 401 || reponse.status === 403) {
@@ -1642,8 +1639,8 @@
           boutonRelancerTranscription.hidden = false;
           return;
         }
-        var alerte = texteAlertePassagesAbimes(resultat.diagnostic.passagesAbimes);
-        afficherMessageTranscription(alerte, alerte ? 'erreur' : '');
+        var alerte = alertePassages(resultat.diagnostic);
+        afficherMessageTranscription(alerte.texte, alerte.grave ? 'erreur' : '');
         texteTranscription.textContent = texte;
         if (promesseEntreeEnregistrement) {
           promesseEntreeEnregistrement.then(function (id) {
@@ -1665,16 +1662,23 @@
     // découpage en morceaux (voir plus bas) ; pour une vidéo, seul le son est extrait et envoyé.
     // suivi(message, textePartiel) est appelée pour afficher la progression.
     // passagesMuets (facultatif) : passages sans son repérés pendant l'enregistrement.
-    // Renvoie { texte, diagnostic } ; diagnostic = { appels, passagesAbimes } (voir « Passages abîmés »).
+    // Renvoie { texte, diagnostic } ; diagnostic = { appels, passagesSignales, passagesRecuperes }
+    // (voir « Passages abîmés » et « Passages perdus »).
     function transcrireAudio(fichierAudio, nomFichier, suivi, passagesMuets) {
       activerAntiVeille('transcription'); // écran allumé : le téléphone ne met pas l'appli en pause
+      suivi = suivi || function () {};
       var appels = [];
       var travail = (fichierAudio.size <= TAILLE_MAX_FICHIER_GROQ && !estVideo(fichierAudio))
-        ? transcrireMorceau(fichierAudio, nomFichier, '', { passagesMuets: passagesMuets || [], decalage: 0 }, appels, 1, 1)
-            .then(function (resultat) {
-              return { texte: resultat.texte, diagnostic: { appels: appels, passagesAbimes: resultat.abimes } };
-            })
-        : transcrireParMorceaux(fichierAudio, nomFichier, suivi || function () {}, passagesMuets || []);
+        ? transcrireMorceau(fichierAudio, nomFichier, '', { passagesMuets: passagesMuets || [], decalage: 0 }, appels, 1, 1, {
+            fabriquerExtrait: creerExtracteurParDecodage(fichierAudio),
+            annoncer: function (message) { suivi(message, ''); }
+          }).then(function (resultat) {
+            return {
+              texte: resultat.texte,
+              diagnostic: { appels: appels, passagesSignales: resultat.signales, passagesRecuperes: resultat.recuperes }
+            };
+          })
+        : transcrireParMorceaux(fichierAudio, nomFichier, suivi, passagesMuets || []);
       var finir = function () { relacherAntiVeille('transcription'); };
       travail.then(finir, finir);
       return travail;
@@ -1754,14 +1758,27 @@
       return amorces >= 2 || (amorces >= 1 && !ponctuation && mots.length >= 6);
     }
 
-    // Transcrit un morceau (un seul appel : un nouvel essai ne corrige pas le défaut, qui revient aux mêmes
-    // endroits). L'appel est noté dans appels (diagnostic). numero / total : place du morceau.
-    function transcrireMorceau(audio, nomFichier, contexte, filtrage, appels, numero, total) {
+    // Transcrit un morceau : un appel à Groq pour le morceau entier (un nouvel essai du morceau ne corrige pas
+    // le défaut, qui revient aux mêmes endroits), puis un nouvel envoi du seul extrait de chaque passage perdu
+    // (voir « Passages perdus »). Chaque appel est noté dans appels (diagnostic). numero / total : place du morceau.
+    // filtrage : { passagesMuets, decalage } ; decalage = position du morceau dans l'enregistrement (s).
+    // options : { fabriquerExtrait(debut, fin) -> promesse { audio, nom, debutSecondes } (secondes depuis le début
+    // du morceau), annoncer(message) }. Sans fabriquerExtrait, les passages perdus sont seulement signalés.
+    function transcrireMorceau(audio, nomFichier, contexte, filtrage, appels, numero, total, options) {
+      options = options || {};
+      var decalage = filtrage ? filtrage.decalage : 0;
+      var passagesMuets = filtrage ? filtrage.passagesMuets : [];
       var appel = { morceau: numero, morceaux: total };
       appels.push(appel);
-      return transcrireAvecWhisper(audio, nomFichier, contexte, filtrage, appel).then(function (resultat) {
-        appel.passagesAbimes = resultat.abimes.length;
-        return resultat;
+      return transcrireAvecWhisper(audio, nomFichier, contexte, decalage, appel).then(function (donnees) {
+        return recupererPassagesPerdus(donnees, decalage, passagesMuets, appels, numero, total, options).then(function (bilan) {
+          var resultat = nettoyerTranscription(donnees, passagesMuets, decalage, bilan.signales);
+          resultat.recuperes = bilan.recuperes;
+          appel.passagesAbimes = resultat.abimes.length;
+          appel.passagesRecuperes = bilan.recuperes.length;
+          appel.passagesSignales = resultat.signales.length;
+          return resultat;
+        });
       });
     }
 
@@ -1893,24 +1910,249 @@
       });
     }
 
-    // Phrase d'alerte affichée quand des passages restent abîmés, ou '' s'il n'y en a pas.
-    function texteAlertePassagesAbimes(abimes) {
-      if (!abimes || !abimes.length) return '';
-      var moments = abimes.slice(0, 6).map(function (a) { return formaterDuree(a.debut); }).join(', ') +
-        (abimes.length > 6 ? '…' : '');
-      return '⚠ Groq a renvoyé ' + (abimes.length > 1 ? abimes.length + ' passages abîmés' : 'un passage abîmé') +
-        ' (mots coupés aux accents et apostrophes) que l\'appli n\'a pas pu reconstituer entièrement : à ' + moments +
-        '. Les données brutes sont dans le détail de l\'historique.';
+    // ---------- Passages perdus par Groq (étape 14 quinquies) ----------
+    // Groq perd parfois du texte, et pas seulement des accents. D'après les minutages des phrases, trois cas :
+    // - un trou sans texte (aucune phrase, ou seulement « ... » ou des génériques inventés) d'au moins 5 s ;
+    // - une phrase encore signalée après reconstitution (plus de 2 mots absents de ses jetons) ;
+    // - une phrase d'au moins 10 s avec moins de 2 jetons par seconde (une parole normale en produit environ 5).
+    // Pour chacun, seul un extrait de 30 à 60 s autour est renvoyé à Groq, sans contexte, une seule fois :
+    // assez court pour que Groq ne le coupe pas de son côté. Le texte de l'extrait remplace le passage seulement
+    // s'il fait mieux (voir extraitFaitMieux). Sinon le texte d'origine est gardé ; un passage resté sans texte
+    // reçoit un repère
+    // « [… passage non transcrit, 22:59 à 23:27 …] », et l'alerte le signale.
+    var TROU_MIN_SECONDES = 5;
+    var DUREE_MIN_PHRASE_PEU_DENSE = 10;      // s
+    var JETONS_PAR_SECONDE_MIN = 2;
+    var MARGE_EXTRAIT_SECONDES = 3;           // de chaque côté du passage, pour le contexte sonore
+    var DUREE_MIN_EXTRAIT_SECONDES = 30;
+    var DUREE_MAX_EXTRAIT_SECONDES = 60;      // au-delà, le passage est coupé en plusieurs extraits
+
+    function debutSegment(segment) { return segment.start || 0; }
+    function finSegment(segment) { return typeof segment.end === 'number' ? segment.end : debutSegment(segment); }
+    function milieuSegment(segment) { return (debutSegment(segment) + finSegment(segment)) / 2; }
+
+    // Nombre de jetons de texte de la phrase (sans les jetons spéciaux) ; estimé d'après le texte s'il n'y en a pas.
+    function jetonsTexte(segment) {
+      if (Array.isArray(segment.tokens)) {
+        return segment.tokens.filter(function (j) { return typeof j === 'number' && j < TAILLE_VOCABULAIRE_WHISPER; }).length;
+      }
+      return Math.round((segment.text || '').trim().length / 3.5);
+    }
+
+    // Une phrase « utile » : ni vide, ni « ... », ni générique inventé.
+    function phraseUtile(segment) {
+      return !estPhraseInventee((segment.text || '').trim(), segment.no_speech_prob);
+    }
+
+    function phraseEncoreSignalee(segment) {
+      return estTexteAbime((segment.text || '').trim()) || segment.motsNonRetrouves > MOTS_NON_RETROUVES_MAX;
+    }
+
+    // Passages suspects d'un morceau, en secondes depuis son début : [{ debut, fin, raisons }], dans l'ordre,
+    // les passages voisins réunis. passagesMuetsRelatifs : passages sans son connus (micro coupé, pause),
+    // jamais considérés comme perdus.
+    function detecterPassagesPerdus(segments, dureeMorceau, passagesMuetsRelatifs) {
+      var suspects = [];
+      var utiles = segments.filter(phraseUtile).sort(function (a, b) { return debutSegment(a) - debutSegment(b); });
+      var finPrecedente = 0;
+      utiles.forEach(function (segment) {
+        var debut = debutSegment(segment), fin = finSegment(segment);
+        if (debut - finPrecedente >= TROU_MIN_SECONDES) suspects.push({ debut: finPrecedente, fin: debut, raison: 'sans texte' });
+        if (phraseEncoreSignalee(segment)) {
+          suspects.push({ debut: debut, fin: fin, raison: 'phrase abîmée' });
+        } else if (fin - debut >= DUREE_MIN_PHRASE_PEU_DENSE && jetonsTexte(segment) / (fin - debut) < JETONS_PAR_SECONDE_MIN) {
+          suspects.push({ debut: debut, fin: fin, raison: 'peu de texte' });
+        }
+        finPrecedente = Math.max(finPrecedente, fin);
+      });
+      if (isFinite(dureeMorceau) && dureeMorceau - finPrecedente >= TROU_MIN_SECONDES) {
+        suspects.push({ debut: finPrecedente, fin: dureeMorceau, raison: 'sans texte' });
+      }
+      suspects = suspects.filter(function (p) {
+        return dureeDansPassagesMuets(passagesMuetsRelatifs || [], p.debut, p.fin) <= 0.5 * (p.fin - p.debut);
+      }).sort(function (a, b) { return a.debut - b.debut; });
+      var reunis = [];
+      suspects.forEach(function (p) {
+        var dernier = reunis[reunis.length - 1];
+        if (dernier && p.debut - dernier.fin <= 2 * MARGE_EXTRAIT_SECONDES) {
+          dernier.fin = Math.max(dernier.fin, p.fin);
+          if (dernier.raisons.indexOf(p.raison) === -1) dernier.raisons.push(p.raison);
+        } else {
+          reunis.push({ debut: p.debut, fin: p.fin, raisons: [p.raison] });
+        }
+      });
+      return reunis;
+    }
+
+    // Un passage trop long pour un seul extrait est coupé en parties égales.
+    function decouperPassage(passage) {
+      var longueurMax = DUREE_MAX_EXTRAIT_SECONDES - 2 * MARGE_EXTRAIT_SECONDES;
+      var nombre = Math.max(1, Math.ceil((passage.fin - passage.debut) / longueurMax));
+      var pas = (passage.fin - passage.debut) / nombre;
+      var parties = [];
+      for (var i = 0; i < nombre; i++) {
+        parties.push({ debut: passage.debut + i * pas, fin: passage.debut + (i + 1) * pas, raisons: passage.raisons, passage: passage });
+      }
+      return parties;
+    }
+
+    // Fenêtre de son à renvoyer : la partie plus les marges, au moins 30 s, sans sortir du morceau.
+    function fenetreExtrait(partie, dureeMorceau) {
+      var debut = partie.debut - MARGE_EXTRAIT_SECONDES;
+      var fin = partie.fin + MARGE_EXTRAIT_SECONDES;
+      if (fin - debut < DUREE_MIN_EXTRAIT_SECONDES) {
+        var manque = DUREE_MIN_EXTRAIT_SECONDES - (fin - debut);
+        debut -= manque / 2;
+        fin += manque / 2;
+      }
+      if (isFinite(dureeMorceau) && fin > dureeMorceau) { debut -= fin - dureeMorceau; fin = dureeMorceau; }
+      if (debut < 0) { fin -= debut; debut = 0; }
+      if (isFinite(dureeMorceau)) fin = Math.min(fin, dureeMorceau);
+      return { debut: debut, fin: fin };
+    }
+
+    // Jetons par seconde (phrases utiles) et mots absents des jetons, sur un passage.
+    // Une phrase compte pour le passage si son milieu y tombe.
+    function bilanPassage(segments, debut, fin) {
+      var jetons = 0, absents = 0;
+      segments.forEach(function (segment) {
+        var milieu = milieuSegment(segment);
+        if (milieu < debut || milieu > fin) return;
+        var texte = (segment.text || '').trim();
+        if (phraseUtile(segment)) jetons += jetonsTexte(segment);
+        absents += (segment.motsNonRetrouves || 0) + (estTexteAbime(texte) ? texte.split(/\s+/).length : 0);
+      });
+      return { jetonsParSeconde: Math.round(100 * jetons / Math.max(fin - debut, 1)) / 100, motsAbsents: absents };
+    }
+
+    // L'extrait remplace-t-il le passage ? avant / apres : bilans du passage (voir bilanPassage).
+    // - Passage qui était un trou (aucun texte au départ) : oui dès qu'il y a plus de jetons par seconde. S'il reste
+    //   plus de 2 mots absents des jetons, le texte est gardé quand même, mais le passage reste signalé (la phrase
+    //   concernée est encore suspecte à la vérification finale).
+    // - Phrase abîmée ou pauvre en jetons : règle stricte, plus de jetons par seconde et pas plus de mots absents qu'avant.
+    function extraitFaitMieux(avant, apres) {
+      if (apres.jetonsParSeconde <= avant.jetonsParSeconde) return false;
+      if (avant.jetonsParSeconde === 0) return true;
+      return apres.motsAbsents <= avant.motsAbsents;
+    }
+
+    // Envoi d'un extrait. Si Groq demande d'attendre (quota), même attente automatique que pour un morceau, puis
+    // un seul nouvel envoi ; toute autre erreur est remontée (le texte d'origine est alors gardé).
+    // noterAppel(appel) : prévient de chaque fiche de diagnostic créée.
+    function envoyerExtrait(extrait, decalage, appels, base, annoncer, noterAppel) {
+      var envoyer = function () {
+        var appel = Object.assign({}, base, { extrait: Object.assign({}, base.extrait) });
+        appels.push(appel);
+        noterAppel(appel);
+        return transcrireAvecWhisper(extrait.audio, extrait.nom, '', decalage + extrait.debutSecondes, appel)
+          .then(function (donnees) { return { donnees: donnees, appel: appel }; });
+      };
+      return envoyer().catch(function (erreur) {
+        var attente = erreur.attenteSecondes;
+        if (!erreur.quotaAtteint || attente === null || attente === undefined || attente > DELAI_MAX_ATTENTE_QUOTA_SECONDES) throw erreur;
+        return attendreQuota(attente + 1, function (restant) {
+          annoncer('Quota Groq atteint. Reprise du passage perdu dans ' + formaterAttente(restant) + '…');
+        }).then(envoyer);
+      });
+    }
+
+    // Détecte les passages perdus d'un morceau (réponse de Groq déjà réparée), renvoie l'extrait de chacun
+    // et remplace le passage si l'extrait fait mieux. Modifie donnees.segments.
+    // Renvoie (promesse) { signales: passages restés suspects (secondes depuis le début du morceau),
+    // recuperes: passages récupérés [{ debut, fin, raisons }] (secondes dans l'enregistrement) }.
+    function recupererPassagesPerdus(donnees, decalage, passagesMuets, appels, numero, total, options) {
+      if (!donnees || !Array.isArray(donnees.segments)) return Promise.resolve({ signales: [], recuperes: [] });
+      var duree = typeof donnees.duration === 'number' ? donnees.duration : Infinity;
+      var muetsRelatifs = (passagesMuets || []).map(function (p) { return { debut: p.debut - decalage, fin: p.fin - decalage }; });
+      var passages = detecterPassagesPerdus(donnees.segments, duree, muetsRelatifs);
+      var parties = [];
+      passages.forEach(function (p) { parties = parties.concat(decouperPassage(p)); });
+      var annoncer = options.annoncer || function () {};
+
+      function traiterPartie(index) {
+        if (index >= parties.length || !options.fabriquerExtrait) return Promise.resolve();
+        var partie = parties[index];
+        var fenetre = fenetreExtrait(partie, duree);
+        var base = {
+          morceau: numero, morceaux: total,
+          extrait: { debut: decalage + partie.debut, fin: decalage + partie.fin, raisons: partie.raisons }
+        };
+        var dernierAppel = null;
+        annoncer('Morceau ' + numero + ' sur ' + total + ' : nouvel envoi du passage perdu ' + (index + 1) + ' sur ' + parties.length +
+          ' (' + formaterDuree(decalage + partie.debut) + ' à ' + formaterDuree(decalage + partie.fin) + ')…');
+        return Promise.resolve().then(function () { return options.fabriquerExtrait(fenetre.debut, fenetre.fin); }).then(function (extrait) {
+          return envoyerExtrait(extrait, decalage, appels, base, annoncer, function (a) { dernierAppel = a; }).then(function (reponse) {
+            var nouveaux = (reponse.donnees && Array.isArray(reponse.donnees.segments) ? reponse.donnees.segments : []).map(function (seg) {
+              return Object.assign({}, seg, { start: debutSegment(seg) + extrait.debutSecondes, end: finSegment(seg) + extrait.debutSecondes, extrait: true });
+            });
+            var avant = bilanPassage(donnees.segments, partie.debut, partie.fin);
+            var apres = bilanPassage(nouveaux, partie.debut, partie.fin);
+            var accepte = extraitFaitMieux(avant, apres);
+            Object.assign(reponse.appel.extrait, { avant: avant, apres: apres, accepte: accepte, regle: avant.jetonsParSeconde === 0 ? 'trou' : 'stricte' });
+            if (!accepte) return;
+            partie.acceptee = true;
+            var dansPartie = function (seg) { var m = milieuSegment(seg); return m >= partie.debut && m <= partie.fin; };
+            donnees.segments = donnees.segments.filter(function (seg) { return !dansPartie(seg); })
+              .concat(nouveaux.filter(dansPartie))
+              .sort(function (a, b) { return debutSegment(a) - debutSegment(b); });
+          });
+        }).catch(function (erreur) {
+          // Extrait impossible à fabriquer ou à envoyer : on garde le texte d'origine, le passage reste signalé.
+          var message = (erreur && (erreur.messageUtilisateur || erreur.message)) || 'erreur inconnue';
+          if (dernierAppel) {
+            dernierAppel.extrait.erreur = message;
+          } else {
+            base.extrait.erreur = message;
+            appels.push(base);
+          }
+        }).then(function () { return traiterPartie(index + 1); });
+      }
+
+      return traiterPartie(0).then(function () {
+        var restants = detecterPassagesPerdus(donnees.segments, duree, muetsRelatifs);
+        var recuperes = passages.filter(function (p) {
+          var accepte = parties.some(function (partie) { return partie.passage === p && partie.acceptee; });
+          var resteSuspect = restants.some(function (r) { return r.debut < p.fin && r.fin > p.debut; });
+          return accepte && !resteSuspect;
+        }).map(function (p) { return { debut: decalage + p.debut, fin: decalage + p.fin, raisons: p.raisons }; });
+        return { signales: restants, recuperes: recuperes };
+      });
+    }
+
+    function texteMomentsPassages(passages) {
+      return passages.slice(0, 6).map(function (p) {
+        return p.fin - p.debut >= 1 ? formaterDuree(p.debut) + ' à ' + formaterDuree(p.fin) : formaterDuree(p.debut);
+      }).join(', ') + (passages.length > 6 ? '…' : '');
+    }
+
+    // Alerte de fin de transcription : { texte, grave } ; texte vide s'il n'y a rien à dire.
+    // diagnostic : { passagesSignales, passagesRecuperes } (passagesAbimes dans les diagnostics d'avant 14 quinquies).
+    function alertePassages(diagnostic) {
+      var signales = (diagnostic && (diagnostic.passagesSignales || diagnostic.passagesAbimes)) || [];
+      var recuperes = (diagnostic && diagnostic.passagesRecuperes) || [];
+      var phrases = [];
+      if (recuperes.length) {
+        phrases.push((recuperes.length > 1 ? recuperes.length + ' passages perdus par Groq ont été récupérés'
+          : 'Un passage perdu par Groq a été récupéré') + ' par un nouvel envoi.');
+      }
+      if (signales.length) {
+        phrases.push('⚠ ' + (signales.length > 1 ? signales.length + ' passages restent signalés' : 'Un passage reste signalé') +
+          ' (texte manquant ou abîmé) : ' + texteMomentsPassages(signales) + '. Les données brutes sont dans le détail de l\'historique.');
+      }
+      return { texte: phrases.join(' '), grave: signales.length > 0 };
     }
 
     // Reconstruit le texte à partir des phrases de Whisper, sans les phrases inventées,
     // avec un repère à l'endroit de chaque passage sans son.
     // decalage : position (s) du morceau dans l'enregistrement complet.
-    // Renvoie { texte, texteContexte, coupeContexte, abimes } :
+    // signales (facultatif) : passages restés suspects (secondes depuis le début du morceau, voir « Passages perdus ») ;
+    // ceux qui n'ont plus aucun texte reçoivent un repère « [… passage non transcrit, 22:59 à 23:27 …] ».
+    // Renvoie { texte, texteContexte, coupeContexte, abimes, signales } :
     // - abimes : passages abîmés gardés dans le texte, [{ debut, fin, texte }] ;
+    // - signales : passages restés suspects, [{ debut, fin, raisons, texte }] (secondes dans l'enregistrement) ;
     // - texteContexte : texte sain à la fin du morceau (après le dernier passage abîmé), sans repères,
     //   seul utilisable comme contexte pour le morceau suivant ; coupeContexte : vrai s'il y avait un passage abîmé.
-    function nettoyerTranscription(donnees, passagesMuets, decalage) {
+    function nettoyerTranscription(donnees, passagesMuets, decalage, signales) {
       var passages = passagesMuets || [];
       var segments = donnees && Array.isArray(donnees.segments) ? donnees.segments : null;
       if (!segments) {
@@ -1921,7 +2163,8 @@
           texte: texteSeul,
           texteContexte: seulAbime ? '' : texteSeul,
           coupeContexte: seulAbime,
-          abimes: seulAbime ? [{ debut: decalage, fin: decalage, texte: texteSeul.slice(0, 200) }] : []
+          abimes: seulAbime ? [{ debut: decalage, fin: decalage, texte: texteSeul.slice(0, 200) }] : [],
+          signales: seulAbime ? [{ debut: decalage, fin: decalage, raisons: ['phrase abîmée'], texte: texteSeul.slice(0, 200) }] : []
         };
       }
       var abimes = [];
@@ -1940,13 +2183,35 @@
           (typeof segment.avg_logprob === 'number' && segment.avg_logprob < CONFIANCE_FAIBLE);
         if (douteux && dureeDansPassagesMuets(passages, debut, fin) > 0.5 * Math.max(fin - debut, 0.01)) return;
         if (doute > DOUTE_PAROLE_FORT && segment.avg_logprob < CONFIANCE_FAIBLE) return;
-        elements.push({ temps: debut, texte: texte });
+        elements.push({ temps: debut, texte: texte, milieu: decalage + milieuSegment(segment), fin: fin });
         if (estTexteAbime(texte) || segment.motsNonRetrouves > MOTS_NON_RETROUVES_MAX) {
           abimes.push({ debut: debut, fin: fin, texte: texte.slice(0, 200) });
           contexte = []; // le contexte repart après le passage abîmé
         } else {
           contexte.push(texte);
         }
+      });
+      var listeSignales = (signales || []).map(function (p) {
+        var debut = decalage + p.debut, fin = decalage + p.fin;
+        var dedans = elements.filter(function (e) { return e.milieu >= debut && e.milieu <= fin; });
+        return { debut: debut, fin: fin, raisons: p.raisons, texte: dedans.map(function (e) { return e.texte; }).join(' ').slice(0, 200) };
+      });
+      // Ce qui reste sans aucun texte dans un passage signalé (trou, « ... ») ne disparaît pas en silence :
+      // repère à sa place, pour chaque intervalle vide d'au moins 5 s (ou pour le passage entier s'il est vide).
+      var reperes = [];
+      listeSignales.forEach(function (p) {
+        var dedans = elements.filter(function (e) { return e.fin > p.debut && e.temps < p.fin; })
+          .sort(function (a, b) { return a.temps - b.temps; });
+        if (!dedans.length) { reperes.push({ debut: p.debut, fin: p.fin }); return; }
+        var curseur = p.debut;
+        dedans.forEach(function (e) {
+          if (e.temps - curseur >= TROU_MIN_SECONDES) reperes.push({ debut: curseur, fin: e.temps });
+          curseur = Math.max(curseur, e.fin);
+        });
+        if (p.fin - curseur >= TROU_MIN_SECONDES) reperes.push({ debut: curseur, fin: p.fin });
+      });
+      reperes.forEach(function (r) {
+        elements.push({ temps: r.debut, texte: '[… passage non transcrit, ' + formaterDuree(r.debut) + ' à ' + formaterDuree(r.fin) + ' …]' });
       });
       passages.forEach(function (passage) {
         if (passage.debut >= decalage && passage.debut < decalage + dureeMorceau) {
@@ -1958,7 +2223,8 @@
         texte: elements.map(function (e) { return e.texte; }).join(' ').trim(),
         texteContexte: contexte.join(' ').trim(),
         coupeContexte: abimes.length > 0,
-        abimes: abimes
+        abimes: abimes,
+        signales: listeSignales
       };
     }
 
@@ -2321,6 +2587,10 @@
               nom: 'morceau-' + (index + 1) + '.wav',
               debutSecondes: morceau.debut / FREQUENCE_DECOUPAGE
             });
+          },
+          fabriquerExtrait: function (index, debut, fin) {
+            var morceau = morceaux[index];
+            return Promise.resolve(extraitWav(echantillons.subarray(morceau.debut, morceau.fin), debut, fin, 'extrait-m' + (index + 1)));
           }
         };
       });
@@ -2333,8 +2603,34 @@
         morceaux: [{}],
         dureeTotale: null,
         textes: [], resultats: [], appels: [],
-        fabriquerMorceau: function () { return Promise.resolve({ audio: fichier, nom: nomFichier, debutSecondes: 0 }); }
+        fabriquerMorceau: function () { return Promise.resolve({ audio: fichier, nom: nomFichier, debutSecondes: 0 }); },
+        fabriquerExtrait: (function () {
+          var extraire = creerExtracteurParDecodage(fichier);
+          return function (index, debut, fin) { return extraire(debut, fin); };
+        })()
       });
+    }
+
+    // ---- Extraits (passages perdus, étape 14 quinquies) ----
+    // Extrait [debut, fin] (secondes depuis le début des échantillons) en WAV. debutSecondes : début réel de l'extrait.
+    function extraitWav(echantillons, debut, fin, prefixe) {
+      var premier = Math.max(0, Math.floor(debut * FREQUENCE_DECOUPAGE));
+      var dernier = Math.min(echantillons.length, Math.ceil(fin * FREQUENCE_DECOUPAGE));
+      if (dernier <= premier) throw new Error('extrait vide');
+      return {
+        audio: encoderWav(echantillons.subarray(premier, dernier), FREQUENCE_DECOUPAGE),
+        nom: prefixe + '-' + Math.round(premier / FREQUENCE_DECOUPAGE) + 's.wav',
+        debutSecondes: premier / FREQUENCE_DECOUPAGE
+      };
+    }
+
+    // Pour un son envoyé en entier (jamais décodé) : il n'est décodé qu'au premier extrait demandé, une seule fois.
+    function creerExtracteurParDecodage(fichier) {
+      var promesseEchantillons = null;
+      return function (debut, fin) {
+        if (!promesseEchantillons) promesseEchantillons = decoderEnMono16k(fichier);
+        return promesseEchantillons.then(function (echantillons) { return extraitWav(echantillons, debut, fin, 'extrait'); });
+      };
     }
 
     // Choisit la méthode : lecture MP4 par tranches si possible, sinon méthode classique.
@@ -2372,9 +2668,13 @@
         function traiterMorceau(index) {
           if (index >= morceaux.length) {
             var texteFinal = textePartielDecoupe();
-            var abimes = [];
-            travailDecoupe.resultats.forEach(function (r) { if (r) abimes = abimes.concat(r.abimes); });
-            var diagnostic = { appels: travailDecoupe.appels, passagesAbimes: abimes };
+            var signales = [], recuperes = [];
+            travailDecoupe.resultats.forEach(function (r) {
+              if (!r) return;
+              signales = signales.concat(r.signales || []);
+              recuperes = recuperes.concat(r.recuperes || []);
+            });
+            var diagnostic = { appels: travailDecoupe.appels, passagesSignales: signales, passagesRecuperes: recuperes };
             travailDecoupe = null; // libère la mémoire
             return { texte: texteFinal, diagnostic: diagnostic };
           }
@@ -2384,9 +2684,13 @@
           var contexte = contexteMorceau(index);
 
           return travailDecoupe.fabriquerMorceau(index).then(function (morceau) {
+            var travail = travailDecoupe;
             return transcrireMorceau(morceau.audio, morceau.nom, contexte,
               { passagesMuets: passagesMuets || [], decalage: morceau.debutSecondes || 0 },
-              travailDecoupe.appels, index + 1, morceaux.length);
+              travail.appels, index + 1, morceaux.length, {
+                fabriquerExtrait: travail.fabriquerExtrait ? function (debut, fin) { return travail.fabriquerExtrait(index, debut, fin); } : null,
+                annoncer: function (message) { suivi(message, textePartielDecoupe()); }
+              });
           }).then(function (resultat) {
             travailDecoupe.textes[index] = resultat.texte;
             travailDecoupe.resultats[index] = resultat;
@@ -2839,6 +3143,22 @@
                   debutSecondes: dureeAvant / piste.echelle
                 };
               });
+            },
+            // Extrait [debut, fin] (secondes depuis le début du morceau) : les trames qui le couvrent.
+            fabriquerExtrait: function (index, debut, fin) {
+              var morceau = morceaux[index];
+              var trame = morceau.debut, cumul = 0;
+              while (trame < morceau.fin && (cumul + piste.durees[trame]) / piste.echelle <= debut) { cumul += piste.durees[trame]; trame++; }
+              var premiere = trame, debutReel = cumul / piste.echelle;
+              while (trame < morceau.fin && cumul / piste.echelle < fin) { cumul += piste.durees[trame]; trame++; }
+              if (trame <= premiere) return Promise.reject(new Error('extrait vide'));
+              return lireTramesMp4(fichier, piste, premiere, trame).then(function (donnees) {
+                return {
+                  audio: creerM4a(piste, premiere, trame, donnees),
+                  nom: 'extrait-m' + (index + 1) + '-' + Math.round(debutReel) + 's.m4a',
+                  debutSecondes: debutReel
+                };
+              });
             }
           };
         });
@@ -2962,8 +3282,8 @@
           boutonRelancerTranscriptionImport.hidden = false;
           return;
         }
-        var alerte = texteAlertePassagesAbimes(resultat.diagnostic.passagesAbimes);
-        afficherMessageDans(messageTranscriptionImport, alerte, alerte ? 'erreur' : '');
+        var alerte = alertePassages(resultat.diagnostic);
+        afficherMessageDans(messageTranscriptionImport, alerte.texte, alerte.grave ? 'erreur' : '');
         texteTranscriptionImport.textContent = texte;
         if (infosImport.dureeSecondes === null && derniereDureeDecoupe) infosImport.dureeSecondes = derniereDureeDecoupe;
         enregistrerImportDansHistorique(resultat);
@@ -3172,7 +3492,7 @@
       '2. Garde exactement comme ils ont été dits les chiffres, les dates, les noms et les décisions.',
       '3. La transcription n\'indique pas qui parle. N\'attribue un propos à une personne que si son nom est dit juste avant (par exemple quand l\'animateur ou le président de séance lui donne la parole) et que personne d\'autre n\'a parlé entre-temps. Au début du texte, après un changement d\'orateur non annoncé, ou au moindre doute, écris « un intervenant ». Ne devine jamais qui a dit quoi et ne mets jamais sous un même nom les arguments de deux personnes.',
       '4. Une affirmation, une estimation ou un chiffre avancé par un orateur est son propos, pas un fait établi : rapporte-le comme « selon X, … » (ou « selon un intervenant, … »), jamais comme un fait. C\'est indispensable dans un débat ou une émission.',
-      '5. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
+      '5. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » ou « [… passage non transcrit, 22:59 à 23:27 …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
       '6. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
       '7. Une recommandation, une proposition, une revendication, un conseil ou un avis n\'est ni une décision ni une action : rapporte-le comme tel (« X propose de… », « un intervenant recommande… »), dans « Recommandations et propositions ». Une décision ou une action n\'existe que si les participants eux-mêmes la prennent ou s\'engagent à la faire pendant l\'enregistrement. « Il faut que l\'État fasse… » est une proposition. Un débat, une émission ou une conférence n\'en contient en général aucune.',
       '8. « Responsable non précisé » ne s\'emploie que pour une action dont le responsable n\'est pas nommé, jamais pour une recommandation, une proposition ou un propos.',
@@ -3774,7 +4094,8 @@
     var MAGASIN_TRANSCRIPTIONS = 'transcriptions'; // { id, date, source, nomFichierAudio, dureeSecondes, texte, statut, aAudio, typeAudio, tailleAudio }
     var MAGASIN_AUDIOS = 'audios';                 // { id, audio: Blob }
     // Données brutes de transcription, à part pour ne pas alourdir la liste de l'historique (plusieurs centaines de Ko
-    // pour une heure) : { id, appels: [{ morceau, prompt, statutHttp, reponseBrute, reconstitutions, … }], passagesAbimes }
+    // pour une heure) : { id, appels: [{ morceau, prompt, statutHttp, reponseBrute, reconstitutions, extrait, … }], passagesSignales, passagesRecuperes }
+    // (passagesAbimes au lieu de passagesSignales dans les diagnostics d'avant l'étape 14 quinquies)
     var MAGASIN_DIAGNOSTICS = 'diagnostics';
     var NOM_STOCKAGE_CONSERVER_AUDIO_IMPORTS = 'transcripteur_conserver_audio_imports';
     var DELAI_CONFIRMATION = 4000;                 // ms pour confirmer une suppression (deuxième appui)
@@ -3897,18 +4218,20 @@
     }
 
     // Enregistre une transcription terminée dans une entrée, avec ses données brutes de transcription.
-    // resultat : { texte, diagnostic: { appels, passagesAbimes } } (voir transcrireAudio).
+    // resultat : { texte, diagnostic: { appels, passagesSignales, passagesRecuperes } } (voir transcrireAudio).
     function enregistrerTranscriptionDansEntree(id, resultat) {
-      var diagnostic = resultat.diagnostic || { appels: [], passagesAbimes: [] };
+      var diagnostic = resultat.diagnostic || {};
+      var signales = diagnostic.passagesSignales || [];
+      var recuperes = diagnostic.passagesRecuperes || [];
       return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_DIAGNOSTICS], 'readwrite', function (m) {
         var demande = m[MAGASIN_TRANSCRIPTIONS].get(id);
         demande.onsuccess = function () {
           if (!demande.result) return;
           m[MAGASIN_TRANSCRIPTIONS].put(Object.assign(demande.result, {
             texte: resultat.texte, statut: 'transcrit', resume: null, resumeEnCours: null,
-            passagesAbimes: diagnostic.passagesAbimes, aDiagnostic: true
+            passagesSignales: signales, passagesRecuperes: recuperes, passagesAbimes: undefined, aDiagnostic: true
           }));
-          m[MAGASIN_DIAGNOSTICS].put({ id: id, appels: diagnostic.appels, passagesAbimes: diagnostic.passagesAbimes });
+          m[MAGASIN_DIAGNOSTICS].put({ id: id, appels: diagnostic.appels || [], passagesSignales: signales, passagesRecuperes: recuperes });
         };
       }).then(function () { rafraichirHistoriqueSiVisible(id); });
     }
@@ -4074,10 +4397,11 @@
         etiquetteMicro.textContent = '⚠ micro coupé';
         entete.appendChild(etiquetteMicro);
       }
-      if (entree.passagesAbimes && entree.passagesAbimes.length) {
+      var signalesCarte = entree.passagesSignales || entree.passagesAbimes; // passagesAbimes : entrées d'avant 14 quinquies
+      if (signalesCarte && signalesCarte.length) {
         var etiquetteAbime = document.createElement('span');
         etiquetteAbime.className = 'etiquette-alerte';
-        etiquetteAbime.textContent = '⚠ passages abîmés';
+        etiquetteAbime.textContent = '⚠ passages signalés';
         entete.appendChild(etiquetteAbime);
       }
       if (entree.resume && entree.resume.texte) {
@@ -4204,9 +4528,11 @@
           infos.push('⚠ Micro coupé : ' + decrirePassagesMuets(entree.passagesMuets));
         }
         if (entree.pauses && entree.pauses.length) infos.push(decrirePauses(entree.pauses));
-        if (entree.passagesAbimes && entree.passagesAbimes.length) {
-          infos.push('⚠ Passages abîmés par Groq : ' + entree.passagesAbimes.map(function (a) { return formaterDuree(a.debut); }).join(', '));
+        var signalesDetail = entree.passagesSignales || entree.passagesAbimes || [];
+        if (entree.passagesRecuperes && entree.passagesRecuperes.length) {
+          infos.push(entree.passagesRecuperes.length + (entree.passagesRecuperes.length > 1 ? ' passages perdus récupérés' : ' passage perdu récupéré'));
         }
+        if (signalesDetail.length) infos.push('⚠ Passages signalés : ' + texteMomentsPassages(signalesDetail));
         sousTitreDetail.textContent = infos.join(' · ');
         if (!memeEntree) {
           donneesBrutes.open = false;
@@ -4300,8 +4626,8 @@
           afficherMessageDans(messageDetail, 'Aucune parole détectée.', 'erreur');
           return;
         }
-        var alerte = texteAlertePassagesAbimes(resultat.diagnostic.passagesAbimes);
-        afficherMessageDans(messageDetail, alerte, alerte ? 'erreur' : '');
+        var alerte = alertePassages(resultat.diagnostic);
+        afficherMessageDans(messageDetail, alerte.texte, alerte.grave ? 'erreur' : '');
         texteDetail.textContent = texte;
         return enregistrerTranscriptionDansEntree(entree.id, resultat);
       }).catch(function (erreur) {
@@ -4354,8 +4680,17 @@
     // Version lisible d'un appel à Groq : ce qui a été envoyé, puis chaque phrase reçue avec ses mesures.
     function texteAppelLisible(appel) {
       // tentative / versionGardee : seulement dans les diagnostics faits avant l'étape 14 ter (nouvel essai supprimé).
+      var extrait = appel.extrait;
       var lignes = ['=== Morceau ' + (appel.morceau || 1) + ' sur ' + (appel.morceaux || 1) +
+        (extrait ? ' · nouvel envoi du passage perdu ' + formaterDuree(extrait.debut) + ' à ' + formaterDuree(extrait.fin) +
+          ' (' + (extrait.raisons || []).join(', ') + ')' + (extrait.accepte === true ? ' · GARDÉ' : extrait.accepte === false ? ' · pas gardé' : '') : '') +
         (appel.tentative ? ' · tentative ' + appel.tentative : '') + (appel.versionGardee ? ' · version gardée' : '') + ' ==='];
+      if (extrait && extrait.avant) {
+        lignes.push('Sur le passage : avant ' + extrait.avant.jetonsParSeconde + ' jetons/s et ' + extrait.avant.motsAbsents +
+          ' mot(s) absent(s) ; extrait ' + extrait.apres.jetonsParSeconde + ' jetons/s et ' + extrait.apres.motsAbsents + ' mot(s) absent(s)' +
+          (extrait.regle === 'trou' ? ' (trou au départ : gardé dès qu\'il y a plus de jetons par seconde).' : ' (règle stricte).'));
+      }
+      if (extrait && extrait.erreur) lignes.push('Extrait non obtenu : ' + extrait.erreur);
       lignes.push('Version de l\'appli : ' + (appel.versionAppli || 'antérieure à 14 quater'));
       lignes.push('Envoyé le ' + (appel.date || '?') + ' · ' + (appel.fichier || '?') + ' · ' + formaterOctets(appel.tailleOctets || 0) +
         ' · début à ' + formaterDuree(appel.debutSecondes || 0) + ' · ' + (appel.modele || '?') + ', langue ' + (appel.langue || '?') +
@@ -4369,10 +4704,13 @@
       if (reconstitutions.length) lignes.push('Phrases abîmées reconstituées à partir de leurs jetons : ' + reconstitutions.length);
       if (appel.erreurReconstitution) lignes.push(appel.erreurReconstitution);
       if (typeof appel.passagesAbimes === 'number') lignes.push('Passages restés abîmés : ' + appel.passagesAbimes);
+      if (typeof appel.passagesRecuperes === 'number') {
+        lignes.push('Passages perdus récupérés : ' + appel.passagesRecuperes + ' · restés signalés : ' + appel.passagesSignales);
+      }
       var donnees = null;
       try { donnees = JSON.parse(appel.reponseBrute); } catch (e) {}
       if (donnees && Array.isArray(donnees.segments)) {
-        lignes.push('Texte complet reçu (champ « text ») :', donnees.text || '', '', 'Phrases reçues (segments ; heures comptées depuis le début du morceau) :');
+        lignes.push('Texte complet reçu (champ « text ») :', donnees.text || '', '', 'Phrases reçues (segments ; heures comptées depuis le début ' + (extrait ? 'de l\'extrait' : 'du morceau') + ') :');
         donnees.segments.forEach(function (seg) {
           var texte = seg.text || '';
           lignes.push('[' + secondesLisibles(seg.start) + ' → ' + secondesLisibles(seg.end) + '] ' +
@@ -4430,7 +4768,8 @@
             passagesMuets: entree.passagesMuets || [],
             pauses: entree.pauses || []
           },
-          passagesAbimes: diagnostic ? diagnostic.passagesAbimes : [],
+          passagesSignales: diagnostic ? (diagnostic.passagesSignales || diagnostic.passagesAbimes || []) : [],
+          passagesRecuperes: diagnostic ? (diagnostic.passagesRecuperes || []) : [],
           texteFinal: entree.texte || '',
           appels: diagnostic ? diagnostic.appels : []
         };
