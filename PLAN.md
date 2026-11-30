@@ -7,6 +7,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 1. **Usage personnel uniquement.** L'appli n'est pas destinée à être diffusée ni utilisée par d'autres.
 2. **La clé Groq n'est jamais dans le code.** Elle est saisie dans Réglages et reste sur l'appareil. Ne jamais l'écrire dans un fichier du dépôt, un commit, une pull request ou un message.
 3. **Une étape à la fois, avec une pull request.** Chaque étape (ou correctif) a sa propre branche et sa propre pull request. On ne commence l'étape suivante qu'après la fusion de la précédente.
+4. **Un numéro de version par étape.** À chaque étape, changer `VERSION_APPLI` dans `index.html` et `VERSION_CACHE` dans `service-worker.js`, avec le même numéro « vNN ». Le numéro s'affiche en bas de Réglages et figure dans les exports de diagnostic. Changer `VERSION_CACHE` est aussi ce qui déclenche le bandeau « Nouvelle version disponible ».
 
 ## Étapes faites
 
@@ -34,10 +35,10 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 13 | Résumé libre des textes courts |
 | 14 | Résumé des longues réunions et des conférences (testé sur un débat radio de 51 min) |
 | 14 bis | Données brutes de Groq gardées et exportables (diagnostic), détection et alerte des passages abîmés, contexte jamais abîmé, génériques abîmés filtrés ; consignes de résumé corrigées (attribution, « selon X », propositions, « responsable non précisé » réservé aux actions, 5 questions ouvertes au plus) |
+| 14 ter | Phrases abîmées par Groq reconstituées à partir de leurs jetons (dictionnaire de Whisper dans le dépôt), nouvel essai supprimé ; voir « Défaut de Groq » ci-dessous |
 
-## Étapes à venir
+## Défaut de Groq : phrases abîmées (étape 14 ter)
 
-### 14 ter — Reconstitution des phrases abîmées par Groq — **pull request en cours**
 **Cause prouvée** grâce à l'export de diagnostic du débat radio (51 min, 6 morceaux) :
 - Pour chaque phrase, Groq renvoie son texte (`text`) et les jetons que Whisper a produits (`tokens`). Décodés avec le dictionnaire de Whisper, les jetons des phrases abîmées donnent le bon texte, accents et ponctuation compris : « Je viens d'une famille juive, française, républicaine, sioniste et de gauche. Et j'ai eu une enfance innocente… ». Whisper a donc bien reconnu le texte ; c'est Groq qui l'abîme en fabriquant le champ `text`.
 - Sur 1 171 phrases, 1 138 ont un texte identique à leurs jetons. Les phrases abîmées sont celles où Groq a fusionné plusieurs phrases : elles contiennent des jetons de minutage au milieu, ce qui n'arrive dans aucune phrase saine.
@@ -54,11 +55,23 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 - **Licence** : le dictionnaire vient du projet openai/whisper, sous licence MIT (Copyright (c) 2022 OpenAI) ; le texte de la licence est dans `whisper/LICENSE`.
 - À faire à part : signaler le bug à Groq (l'export de diagnostic contient l'identifiant de chaque requête, champ `x_groq`).
 
+## Étapes à venir
+
+### 14 quater — Numéro de version et mise à jour — **pull request en cours**
+Origine : après la fusion de 14 ter, le débat radio a été retranscrit avec l'ancienne version. La transcription a commencé 26 s après la fusion, avant la mise en ligne, et une page déjà ouverte garde son ancien code.
+- Numéro de version en bas de Réglages (« Version 14 quater (v12) »).
+- Même numéro dans l'export de diagnostic : `versionAppli` (version qui exporte), `versionTranscription` (version qui a transcrit) et, dans chaque appel à Groq, `versionAppli`.
+- Bandeau « Nouvelle version disponible : toucher pour recharger » quand un nouveau service worker prend la main alors que l'appli est ouverte. Jamais de rechargement automatique ; si un enregistrement, une transcription ou un résumé est en cours, une confirmation est demandée. L'appli cherche une mise à jour à chaque retour au premier plan et toutes les 30 min.
+- Limite : le bandeau n'apparaîtra qu'à partir de la mise à jour suivante (les versions v11 et antérieures n'ont pas ce code). Pour passer à v12, fermer l'appli et la rouvrir.
+
+
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
 Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.
 - Troisième canevas par défaut, « Débat / émission » : Sujet ; Intervenants (s'ils sont nommés) ; Position de chaque intervenant ; Points d'accord ; Points de désaccord ; Faits et chiffres cités (avec qui les cite) ; À retenir.
 - Attribution seulement si le nom est dit, par exemple quand l'animateur donne la parole. Sinon, « un intervenant ».
 - Ce canevas ne contient ni « Décisions et actions » ni « responsable » ; chaque affirmation ou chiffre est rapporté « selon X ».
+- **Chiffres** (consigne pour tous les canevas) : un chiffre n'est jamais séparé de ce à quoi il se rapporte (lieu, événement, date, source). Il est rapporté dans la même phrase que son objet et n'est jamais rattaché à un autre sujet, en particulier lors de la fusion des résumés intermédiaires. Erreur constatée sur le débat radio : « 10 000 morts civils » attribués aux attentats de Paris au lieu de Mossoul.
+- **Nom annoncé par l'animateur** : quand l'animateur annonce qui parle (« Michael Prasant, votre réaction ? »), le résumé attribue le propos à cette personne, jusqu'au prochain changement d'orateur annoncé. Consigne à écrire de façon explicite et positive, et à garder dans les résumés intermédiaires (« selon Michael Prasant… ») pour qu'elle survive à la fusion.
 
 ### 15 ter — Noms et mots à reconnaître
 Champ « Noms et mots à reconnaître » dans Réglages (noms propres, sigles, termes techniques), envoyé à Whisper comme indice dans le `prompt`.
