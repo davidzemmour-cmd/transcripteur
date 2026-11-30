@@ -40,6 +40,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 quinquies | Passages perdus par Groq retranscrits par extraits de 30 à 60 s (trou, phrase encore abîmée, phrase pauvre en jetons) ; repère « [… passage non transcrit …] » ; testée en réel sur le débat radio : réponse de Prasant et minute sur le Hamas récupérées, transcription complète en 35 s environ. Détails ci-dessous |
 | 14 sexies | Doublons aux jointures retirés (mots de l'extrait qui répètent les phrases voisines), génériques retirés avant la mesure, critère « peu de texte » revu (fausse alerte de 9:32 supprimée) ; testée en réel (export de 20 h 37) |
 | 14 septies | Phrase d'extrait à cheval sur la fin du trou gardée (chevauchement et continuité), répétitions retirées sans tenir compte des élisions, phrases insérées groupées à la place du trou ; transcription validée sur le débat radio |
+| 15 | Canevas de résumé (Réunion, Conférence, Débat / émission, et canevas créés) dans Réglages ; choix au moment du résumé ; appliqués au résumé long ; repères remplacés par « [...] » ; résumé et canevas dans l'export de diagnostic |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -121,9 +122,7 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 - **Test** : en rejouant les exports de 20 h 00 et de 20 h 37 (vraies réponses de Groq, morceaux et extraits), la phrase revient dans les deux, à sa place, une seule fois. Aucune répétition aux jointures : « Réplique le 7 octobre », « aussi décédé(e) », « des droits », « Et vous, Mickaël » une seule fois chacun. Prasant et le Hamas sont toujours récupérés. La détection sur les 5 exports et les tests de 14 quinquies (parcours complet, règle des trous) sont inchangés.
 - Version 14 septies (v15).
 
-## Étapes à venir
-
-### 15 — Canevas de résumé — **pull request en cours**
+## Canevas de résumé (étape 15)
 **Écrans :**
 - **Réglages → « Canevas de résumé »** : liste des canevas, « Créer un canevas », « Modifier ». « Supprimer » pour un canevas créé ; « Revenir à la version d'origine » pour un canevas fourni modifié. Un canevas = un nom, des rubriques (une par ligne, « Titre : ce qu'elle contient ») et des consignes particulières. Tout est gardé sur le téléphone.
 - **Au moment du résumé** (Enregistrer, Importer, détail de l'Historique) : liste « Laisser l'IA résumer librement » ou un canevas, juste au-dessus de « 📝 Résumer ». Le dernier choix est mémorisé et repris dans les trois écrans. Si le résumé affiché a été fait avec un autre canevas, le bouton devient « 📝 Résumer avec ce canevas ». La ligne d'informations du résumé indique « Canevas : … » ou « Résumé libre ».
@@ -159,6 +158,24 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 - Résumé simple ; export de diagnostic.
 
 **Test réel** : sur le téléphone, débat de 51 min, canevas « Débat / émission », puis export de diagnostic.
+
+## Étapes à venir
+
+### 15.1 — Correctifs après le test de l'étape 15 sur le téléphone — **pull request en cours**
+- **Pas de choix de canevas pour refaire un résumé** : la liste n'était qu'au-dessus de « 📝 Résumer », tout en haut, après la transcription. Pour une entrée qui a déjà un résumé, seul « Refaire le résumé » était à portée.
+  - La même liste apparaît maintenant au-dessus de « Refaire le résumé », dans les trois écrans. Elle est synchronisée avec les autres et mémorisée.
+  - « Refaire le résumé » utilise le canevas choisi. Si ce n'est pas celui du résumé affiché, le bouton devient « Refaire le résumé avec ce canevas ».
+- **Retour en haut de l'écran au retour dans l'appli** :
+  - **Cause trouvée** : pendant un résumé long, l'avancement est enregistré après chaque tranche, puis le résumé final. Chaque enregistrement rafraîchissait l'entrée ouverte, et ce rafraîchissement remontait la page en haut (`window.scrollTo(0, 0)`), même quand l'appli était en arrière-plan.
+  - **Correctifs** :
+    - la page ne remonte en haut qu'à l'ouverture d'une autre entrée ;
+    - l'entrée ouverte n'est plus rafraîchie pendant un résumé en cours. Cela corrige aussi une course rare qui pouvait effacer de l'écran un résumé qui venait d'être fini ;
+    - la liste de l'historique garde sa position quand elle est redessinée.
+  - **Si Android ferme la page en arrière-plan** (elle se recharge au retour) : l'écran, l'entrée ouverte et la position de défilement sont notés à chaque changement, puis rétablis au rechargement (s'ils datent de moins de 24 h ; pas lors d'un partage de fichier).
+- **Tests** (Chromium, écran de téléphone, débat de 51 min) :
+  - le même scénario échoue sur la v16 (pas de liste au-dessus de « Refaire », page remontée de 6 000 à 0 pendant le résumé, retour sur Enregistrer après rechargement) et réussit sur la v17 ;
+  - les 42 vérifications de l'étape 15 passent toujours (8 essais sur 8).
+- Version 15.1 (v17).
 
 ### 15 ter — Noms et mots à reconnaître
 Champ « Noms et mots à reconnaître » dans Réglages (noms propres, sigles, termes techniques), envoyé à Whisper comme indice dans le `prompt`.
