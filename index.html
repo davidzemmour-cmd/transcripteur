@@ -412,6 +412,12 @@
             <details id="tranches-resume-historique" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume-historique" class="texte-tranches"></div></details>
             <button type="button" id="bouton-refaire-resume-historique" class="bouton-secondaire" hidden>Refaire le résumé</button>
           </div>
+          <details id="donnees-brutes-historique" class="tranches-resume" hidden>
+            <summary>Données brutes de transcription</summary>
+            <p class="infos">Ce que l'appli a envoyé à Groq et ce que Groq a répondu, sans retouche, morceau par morceau. Utile pour savoir d'où vient un défaut de transcription.</p>
+            <button type="button" id="bouton-exporter-diagnostic" class="bouton-secondaire">Exporter le diagnostic (.json)</button>
+            <div id="texte-donnees-brutes" class="texte-tranches"></div>
+          </details>
         </div>
 
         <div class="groupe-boutons">
@@ -1517,11 +1523,13 @@
       return 'webm';
     }
 
-    // Envoie un fichier audio à Groq et renvoie (via une promesse) le texte transcrit.
-    // Réutilisable pour les enregistrements et pour les fichiers importés.
+    // Envoie un fichier audio à Groq et renvoie (via une promesse) le texte nettoyé :
+    // { texte, texteContexte, coupeContexte, abimes } (voir nettoyerTranscription).
     // filtrage (facultatif) : { passagesMuets, decalage } pour retirer ce que Whisper invente sur les
     // passages sans son et y mettre un repère ; decalage = position du morceau dans l'enregistrement (s).
-    function transcrireAvecWhisper(fichierAudio, nomFichier, contexte, filtrage) {
+    // appel (facultatif) : fiche de diagnostic, complétée avec ce qui est envoyé et la réponse brute de Groq.
+    function transcrireAvecWhisper(fichierAudio, nomFichier, contexte, filtrage, appel) {
+      appel = appel || {};
       var cle = lireCleGroq();
       if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé API Groq dans Réglages.'));
       if (fichierAudio.size > TAILLE_MAX_FICHIER_GROQ) {
@@ -1537,15 +1545,29 @@
       formulaire.append('response_format', 'verbose_json'); // le texte phrase par phrase, avec les horaires
       formulaire.append('temperature', '0');
       if (contexte) formulaire.append('prompt', contexte); // fin du morceau précédent, pour la continuité
+      Object.assign(appel, {
+        date: new Date().toISOString(),
+        fichier: nomFichier,
+        tailleOctets: fichierAudio.size,
+        debutSecondes: filtrage ? filtrage.decalage : 0,
+        modele: MODELE_WHISPER,
+        langue: LANGUE_TRANSCRIPTION,
+        temperature: 0,
+        prompt: contexte || '',
+        promptOctetsUtf8: contexte ? new TextEncoder().encode(contexte).length : 0
+      });
 
       return fetch(URL_API_TRANSCRIPTION, {
         method: 'POST',
         headers: { 'Authorization': 'Bearer ' + cle },
         body: formulaire
       }).catch(function () {
+        appel.erreur = 'Pas de connexion, ou Groq injoignable.';
         throw erreurTranscription('Pas de connexion, ou Groq injoignable.');
       }).then(function (reponse) {
         return reponse.text().then(function (corps) {
+          appel.statutHttp = reponse.status;
+          appel.reponseBrute = corps; // texte exact reçu de Groq, sans aucune retouche
           var donnees = null;
           try { donnees = JSON.parse(corps); } catch (e) {}
           if (reponse.ok) {
@@ -1592,18 +1614,20 @@
       transcrireAudio(audioEnregistre, nomFichier, function (message, textePartiel) {
         afficherMessageTranscription(message, '');
         texteTranscription.textContent = textePartiel;
-      }, reperesTranscription(passagesMuetsDernierEnregistrement, pausesDernierEnregistrement)).then(function (texte) {
+      }, reperesTranscription(passagesMuetsDernierEnregistrement, pausesDernierEnregistrement)).then(function (resultat) {
         transcriptionEnCours = false;
+        var texte = resultat.texte;
         if (!texte) {
           afficherMessageTranscription('Aucune parole détectée dans l\'enregistrement.', 'erreur');
           boutonRelancerTranscription.hidden = false;
           return;
         }
-        afficherMessageTranscription('', '');
+        var alerte = texteAlertePassagesAbimes(resultat.diagnostic.passagesAbimes);
+        afficherMessageTranscription(alerte, alerte ? 'erreur' : '');
         texteTranscription.textContent = texte;
         if (promesseEntreeEnregistrement) {
           promesseEntreeEnregistrement.then(function (id) {
-            if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null, resumeEnCours: null });
+            if (id) return enregistrerTranscriptionDansEntree(id, resultat);
           }).catch(function () {});
         }
       }).catch(function (erreur) {
@@ -1621,10 +1645,15 @@
     // découpage en morceaux (voir plus bas) ; pour une vidéo, seul le son est extrait et envoyé.
     // suivi(message, textePartiel) est appelée pour afficher la progression.
     // passagesMuets (facultatif) : passages sans son repérés pendant l'enregistrement.
+    // Renvoie { texte, diagnostic } ; diagnostic = { appels, passagesAbimes } (voir « Passages abîmés »).
     function transcrireAudio(fichierAudio, nomFichier, suivi, passagesMuets) {
       activerAntiVeille('transcription'); // écran allumé : le téléphone ne met pas l'appli en pause
+      var appels = [];
       var travail = (fichierAudio.size <= TAILLE_MAX_FICHIER_GROQ && !estVideo(fichierAudio))
-        ? transcrireAvecWhisper(fichierAudio, nomFichier, '', { passagesMuets: passagesMuets || [], decalage: 0 })
+        ? transcrireMorceau(fichierAudio, nomFichier, '', { passagesMuets: passagesMuets || [], decalage: 0 }, appels, 1, 1)
+            .then(function (resultat) {
+              return { texte: resultat.texte, diagnostic: { appels: appels, passagesAbimes: resultat.abimes } };
+            })
         : transcrireParMorceaux(fichierAudio, nomFichier, suivi || function () {}, passagesMuets || []);
       var finir = function () { relacherAntiVeille('transcription'); };
       travail.then(finir, finir);
@@ -1640,8 +1669,14 @@
       'sous titrage societe radio canada', 'sous titrage st 501', 'sous titrage st501',
       'sous titres realises par', 'sous titres realises para', 'sous titrage realise par',
       'sous titres par la communaute', 'communaute d amara', 'amara org', 'subtitles by the amara',
-      'sous titrage fr', 'sous titres fr', 'sous titrage mfp', 'merci d avoir regarde cette video'
+      'sous titrage fr', 'sous titres fr', 'sous titrage mfp', 'merci d avoir regarde cette video',
+      // Les mêmes, abîmés par Whisper (mots coupés au premier accent ou trait d'union, voir « Passages abîmés ») :
+      // « Sous-titrage Société Radio-Canada » -> « Sous Soci Radio ».
+      'sous soci radio', 'sous r par la communaut', 'sous r para la communaut', 'merci d regard cette vid'
     ];
+    // Formes abîmées trop courtes pour être cherchées à l'intérieur d'une phrase : retirées seulement
+    // quand elles forment la phrase entière.
+    var PHRASES_INVENTEES_EXACTES = ['sous', 'sous fr', 'sous mfp', 'sous st 501', 'sous st501', 'sous r par'];
     var PHRASES_AMBIGUES = [
       'merci', 'merci beaucoup', 'merci a vous', 'merci a tous', 'merci d avoir regarde',
       'abonnez vous', 'n oubliez pas de vous abonner', 'sous titrage', 'sous titres',
@@ -1662,6 +1697,7 @@
       var phrase = normaliserPhrase(texte);
       if (!phrase) return true; // que de la ponctuation (« ... »)
       if (PHRASES_INVENTEES.some(function (p) { return phrase.indexOf(p) !== -1; })) return true;
+      if (PHRASES_INVENTEES_EXACTES.indexOf(phrase) !== -1) return true;
       return PHRASES_AMBIGUES.indexOf(phrase) !== -1 && typeof doutePasDeParole === 'number' &&
         doutePasDeParole >= DOUTE_PAROLE_AMBIGUE;
     }
@@ -1678,20 +1714,78 @@
       return '[… ' + formaterDureePassage(passage.fin - passage.debut) + ' sans son : ' + texteCausePassage(passage.cause) + ' …]';
     }
 
-    function retirerReperesSansSon(texte) {
-      return texte.replace(/\[… [^\]]* …\]/g, ' ').replace(/\s+/g, ' ').trim();
+    // ---------- Passages abîmés par Whisper ----------
+    // Il arrive que Whisper renvoie un passage où chaque mot est coupé à son premier accent, à son
+    // apostrophe ou à son trait d'union, sans ponctuation : « Je viens d famille juive fran r sioniste ».
+    // Le défaut vient de la réponse de Groq (le texte brut est gardé pour le prouver), pas de l'appli.
+    // Signe le plus sûr : des « d », « j », « l », « qu »… isolés, qui n'existent pas en français correct
+    // (on écrit « d'une », « j'ai », « qu'on »), dans un passage sans aucun accent ni apostrophe.
+    var AMORCES_ELISION = ['d', 'j', 'l', 'n', 's', 'c', 'm', 't', 'qu', 'jusqu', 'lorsqu', 'puisqu', 'quelqu', 'presqu'];
+
+    function estTexteAbime(texte) {
+      var mots = (texte || '').trim().split(/\s+/).filter(Boolean);
+      if (mots.length < 4) return false;
+      if (/[À-ÖØ-öø-ÿŒœ'’\u0300-\u036f]/.test(texte)) return false; // un accent ou une apostrophe : texte sain
+      var amorces = mots.filter(function (m) { return AMORCES_ELISION.indexOf(m.toLowerCase()) !== -1; }).length;
+      var ponctuation = /[.,;:!?…]/.test(texte);
+      return amorces >= 2 || (amorces >= 1 && !ponctuation && mots.length >= 6);
+    }
+
+    // Transcrit un morceau. Si Whisper renvoie des passages abîmés, retranscrit le morceau une seule fois
+    // sans contexte et garde la version la moins abîmée. Chaque appel est noté dans appels (diagnostic).
+    // numero / total : place du morceau, pour le diagnostic.
+    function transcrireMorceau(audio, nomFichier, contexte, filtrage, appels, numero, total) {
+      var premier = { morceau: numero, morceaux: total, tentative: contexte ? 'normale (avec contexte)' : 'normale (sans contexte)' };
+      appels.push(premier);
+      return transcrireAvecWhisper(audio, nomFichier, contexte, filtrage, premier).then(function (resultat) {
+        premier.passagesAbimes = resultat.abimes.length;
+        if (!resultat.abimes.length) return resultat;
+        var second = { morceau: numero, morceaux: total, tentative: 'nouvel essai sans contexte (passages abîmés)' };
+        appels.push(second);
+        return transcrireAvecWhisper(audio, nomFichier, '', filtrage, second).then(function (nouveau) {
+          second.passagesAbimes = nouveau.abimes.length;
+          var garde = nouveau.abimes.length <= resultat.abimes.length ? nouveau : resultat;
+          (garde === nouveau ? second : premier).versionGardee = true;
+          return garde;
+        }, function () {
+          return resultat; // le nouvel essai a échoué (quota, connexion) : on garde le premier, signalé comme abîmé
+        });
+      });
+    }
+
+    // Phrase d'alerte affichée quand des passages restent abîmés, ou '' s'il n'y en a pas.
+    function texteAlertePassagesAbimes(abimes) {
+      if (!abimes || !abimes.length) return '';
+      var moments = abimes.slice(0, 6).map(function (a) { return formaterDuree(a.debut); }).join(', ') +
+        (abimes.length > 6 ? '…' : '');
+      return '⚠ Whisper a renvoyé ' + (abimes.length > 1 ? abimes.length + ' passages abîmés' : 'un passage abîmé') +
+        ' (mots coupés aux accents et apostrophes), même après un nouvel essai : à ' + moments +
+        '. Les données brutes sont dans le détail de l\'historique.';
     }
 
     // Reconstruit le texte à partir des phrases de Whisper, sans les phrases inventées,
     // avec un repère à l'endroit de chaque passage sans son.
     // decalage : position (s) du morceau dans l'enregistrement complet.
+    // Renvoie { texte, texteContexte, coupeContexte, abimes } :
+    // - abimes : passages abîmés gardés dans le texte, [{ debut, fin, texte }] ;
+    // - texteContexte : texte sain à la fin du morceau (après le dernier passage abîmé), sans repères,
+    //   seul utilisable comme contexte pour le morceau suivant ; coupeContexte : vrai s'il y avait un passage abîmé.
     function nettoyerTranscription(donnees, passagesMuets, decalage) {
       var passages = passagesMuets || [];
       var segments = donnees && Array.isArray(donnees.segments) ? donnees.segments : null;
       if (!segments) {
         var texteSeul = donnees && typeof donnees.text === 'string' ? donnees.text.trim() : '';
-        return estPhraseInventee(texteSeul) ? '' : texteSeul;
+        if (estPhraseInventee(texteSeul)) texteSeul = '';
+        var seulAbime = estTexteAbime(texteSeul);
+        return {
+          texte: texteSeul,
+          texteContexte: seulAbime ? '' : texteSeul,
+          coupeContexte: seulAbime,
+          abimes: seulAbime ? [{ debut: decalage, fin: decalage, texte: texteSeul.slice(0, 200) }] : []
+        };
       }
+      var abimes = [];
+      var contexte = [];
       var dureeMorceau = typeof donnees.duration === 'number' ? donnees.duration : Infinity;
       var elements = [];
       segments.forEach(function (segment) {
@@ -1707,6 +1801,12 @@
         if (douteux && dureeDansPassagesMuets(passages, debut, fin) > 0.5 * Math.max(fin - debut, 0.01)) return;
         if (doute > DOUTE_PAROLE_FORT && segment.avg_logprob < CONFIANCE_FAIBLE) return;
         elements.push({ temps: debut, texte: texte });
+        if (estTexteAbime(texte)) {
+          abimes.push({ debut: debut, fin: fin, texte: texte.slice(0, 200) });
+          contexte = []; // le contexte repart après le passage abîmé
+        } else {
+          contexte.push(texte);
+        }
       });
       passages.forEach(function (passage) {
         if (passage.debut >= decalage && passage.debut < decalage + dureeMorceau) {
@@ -1714,7 +1814,12 @@
         }
       });
       elements.sort(function (a, b) { return a.temps - b.temps; });
-      return elements.map(function (e) { return e.texte; }).join(' ').trim();
+      return {
+        texte: elements.map(function (e) { return e.texte; }).join(' ').trim(),
+        texteContexte: contexte.join(' ').trim(),
+        coupeContexte: abimes.length > 0,
+        abimes: abimes
+      };
     }
 
     // ---------- Anti-veille : garder l'écran allumé (Wake Lock) ----------
@@ -1913,7 +2018,8 @@
     var LONGUEUR_CONTEXTE_CARACTERES = 200;        // fin du texte précédent envoyée à Whisper
 
     // Garde le travail en cours, pour pouvoir reprendre là où on s'est arrêté.
-    var travailDecoupe = null; // { fichier, morceaux: [{debut, fin}], echantillons, textes: [] }
+    // resultats[i] : résultat nettoyé du morceau i ; appels : diagnostic de chaque appel à Groq.
+    var travailDecoupe = null; // { fichier, morceaux: [{debut, fin}], echantillons, textes: [], resultats: [], appels: [] }
 
     // Décode le fichier directement à 16 000 Hz, puis le ramène en mono.
     // Renvoie un Float32Array d'échantillons.
@@ -2039,6 +2145,23 @@
       return travailDecoupe.textes.filter(function (t) { return t; }).join(' ');
     }
 
+    // Contexte envoyé à Whisper pour le morceau index : la fin du texte déjà transcrit, mais seulement
+    // le texte sain. Un passage abîmé n'est jamais envoyé (Whisper imiterait le défaut) : le contexte
+    // repart après le dernier passage abîmé. Les repères « [… sans son …] » ne sont pas envoyés non plus.
+    function contexteMorceau(index) {
+      var texte = '';
+      for (var i = 0; i < index; i++) {
+        var resultat = travailDecoupe.resultats[i];
+        if (!resultat) continue;
+        texte = resultat.coupeContexte ? resultat.texteContexte : (texte + ' ' + resultat.texteContexte);
+      }
+      texte = texte.replace(/\s+/g, ' ').trim();
+      if (texte.length > LONGUEUR_CONTEXTE_CARACTERES) {
+        texte = texte.slice(-LONGUEUR_CONTEXTE_CARACTERES).replace(/^\S*\s/, ''); // commence sur un mot entier
+      }
+      return estTexteAbime(texte) ? '' : texte;
+    }
+
     var derniereDureeDecoupe = null; // durée lue pendant le dernier découpage (utile si le lecteur ne la connaît pas)
 
     // Méthode classique : décode tout le son en mémoire (formats autres que MP4 / MOV / M4A).
@@ -2050,7 +2173,7 @@
           fichier: fichier,
           morceaux: morceaux,
           dureeTotale: echantillons.length / FREQUENCE_DECOUPAGE,
-          textes: [],
+          textes: [], resultats: [], appels: [],
           fabriquerMorceau: function (index) {
             var morceau = morceaux[index];
             return Promise.resolve({
@@ -2069,7 +2192,7 @@
         fichier: fichier,
         morceaux: [{}],
         dureeTotale: null,
-        textes: [],
+        textes: [], resultats: [], appels: [],
         fabriquerMorceau: function () { return Promise.resolve({ audio: fichier, nom: nomFichier, debutSecondes: 0 }); }
       });
     }
@@ -2109,20 +2232,24 @@
         function traiterMorceau(index) {
           if (index >= morceaux.length) {
             var texteFinal = textePartielDecoupe();
+            var abimes = [];
+            travailDecoupe.resultats.forEach(function (r) { if (r) abimes = abimes.concat(r.abimes); });
+            var diagnostic = { appels: travailDecoupe.appels, passagesAbimes: abimes };
             travailDecoupe = null; // libère la mémoire
-            return texteFinal;
+            return { texte: texteFinal, diagnostic: diagnostic };
           }
           if (travailDecoupe.textes[index] !== undefined) return traiterMorceau(index + 1);
 
           suivi(estimation + '. Morceau ' + (index + 1) + ' sur ' + morceaux.length + '…', textePartielDecoupe());
-          // Les repères « [… sans son …] » ne sont pas envoyés à Whisper comme contexte.
-          var contexte = retirerReperesSansSon(textePartielDecoupe()).slice(-LONGUEUR_CONTEXTE_CARACTERES);
+          var contexte = contexteMorceau(index);
 
           return travailDecoupe.fabriquerMorceau(index).then(function (morceau) {
-            return transcrireAvecWhisper(morceau.audio, morceau.nom, contexte,
-              { passagesMuets: passagesMuets || [], decalage: morceau.debutSecondes || 0 });
-          }).then(function (texte) {
-            travailDecoupe.textes[index] = texte;
+            return transcrireMorceau(morceau.audio, morceau.nom, contexte,
+              { passagesMuets: passagesMuets || [], decalage: morceau.debutSecondes || 0 },
+              travailDecoupe.appels, index + 1, morceaux.length);
+          }).then(function (resultat) {
+            travailDecoupe.textes[index] = resultat.texte;
+            travailDecoupe.resultats[index] = resultat;
             return traiterMorceau(index + 1);
           }, function (erreur) {
             var attente = erreur.attenteSecondes;
@@ -2560,7 +2687,7 @@
             fichier: fichier,
             morceaux: morceaux,
             dureeTotale: piste.dureeSecondes,
-            textes: [],
+            textes: [], resultats: [], appels: [],
             fabriquerMorceau: function (index) {
               var morceau = morceaux[index];
               return lireTramesMp4(fichier, piste, morceau.debut, morceau.fin).then(function (donnees) {
@@ -2686,18 +2813,20 @@
       transcrireAudio(fichierImporte, nomFichierImportePourGroq, function (message, textePartiel) {
         afficherMessageDans(messageTranscriptionImport, message, '');
         texteTranscriptionImport.textContent = textePartiel;
-      }).then(function (texte) {
+      }).then(function (resultat) {
         transcriptionImportEnCours = false;
         boutonTranscrireImport.disabled = false;
+        var texte = resultat.texte;
         if (!texte) {
           afficherMessageDans(messageTranscriptionImport, 'Aucune parole détectée dans ce fichier.', 'erreur');
           boutonRelancerTranscriptionImport.hidden = false;
           return;
         }
-        afficherMessageDans(messageTranscriptionImport, '', '');
+        var alerte = texteAlertePassagesAbimes(resultat.diagnostic.passagesAbimes);
+        afficherMessageDans(messageTranscriptionImport, alerte, alerte ? 'erreur' : '');
         texteTranscriptionImport.textContent = texte;
         if (infosImport.dureeSecondes === null && derniereDureeDecoupe) infosImport.dureeSecondes = derniereDureeDecoupe;
-        enregistrerImportDansHistorique(texte);
+        enregistrerImportDansHistorique(resultat);
       }).catch(function (erreur) {
         transcriptionImportEnCours = false;
         boutonTranscrireImport.disabled = false;
@@ -2708,11 +2837,12 @@
     }
 
     // Ajoute l'import à l'historique (l'audio seulement si le réglage est coché).
-    function enregistrerImportDansHistorique(texte) {
+    function enregistrerImportDansHistorique(resultat) {
       var fichier = fichierImporte;
+      var texte = resultat.texte;
       if (entreeImport && entreeImport.fichier === fichier) {
         entreeImport.promesse.then(function (id) {
-          if (id) return mettreAJourEntree(id, { texte: texte, statut: 'transcrit', resume: null, resumeEnCours: null });
+          if (id) return enregistrerTranscriptionDansEntree(id, resultat);
         }).catch(function () {});
         return;
       }
@@ -2726,6 +2856,10 @@
       }, lireConserverAudioImports() && !estVideo(fichier) ? fichier : null).catch(function () { // jamais les vidéos : trop lourdes
         afficherMessageDans(messageTranscriptionImport, 'Impossible de garder cette transcription dans l\'historique (espace plein ?).', 'erreur');
         return null;
+      }).then(function (id) {
+        // Les données brutes de Groq et les passages abîmés sont ajoutés une fois l'entrée créée.
+        if (id) enregistrerTranscriptionDansEntree(id, resultat).catch(function () {});
+        return id;
       });
       entreeImport = { fichier: fichier, promesse: promesse };
     }
@@ -2828,9 +2962,12 @@
     }
 
     // Télécharge un contenu texte sous forme de fichier .txt.
-    function telechargerContenu(contenu, nomFichier) {
+    // typeJson : fichier .json, sans le caractère \uFEFF (il gênerait sa lecture).
+    function telechargerContenu(contenu, nomFichier, typeJson) {
       // Le caractère \uFEFF au début aide les vieux logiciels Windows à reconnaître l'UTF-8 (accents).
-      var blob = new Blob(['\uFEFF' + contenu], { type: 'text/plain;charset=utf-8' });
+      var blob = typeJson
+        ? new Blob([contenu], { type: 'application/json;charset=utf-8' })
+        : new Blob(['\uFEFF' + contenu], { type: 'text/plain;charset=utf-8' });
       var lien = document.createElement('a');
       lien.href = URL.createObjectURL(blob);
       lien.download = nomFichier;
@@ -2893,44 +3030,46 @@
       'Règles :',
       '1. Sois fidèle : n\'invente rien, n\'interprète pas, n\'ajoute aucune information absente du texte.',
       '2. Garde exactement comme ils ont été dits les chiffres, les dates, les noms et les décisions.',
-      '3. La transcription n\'indique pas qui parle. N\'attribue un propos, une décision ou une action à une personne que si son nom est dit explicitement dans le texte ; sinon, écris « responsable non précisé ». Ne devine jamais qui a dit quoi.',
-      '4. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
-      '5. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
-      '6. Une recommandation, une proposition, un conseil ou un avis d\'un orateur n\'est pas une décision : rapporte-le comme tel (« recommande de… », « propose de… »), sans le présenter comme décidé.',
-      '7. Ne crée jamais de section vide : une section n\'apparaît que si le texte contient de quoi la remplir. En particulier, pas de section « Décisions et actions » s\'il n\'y a ni décision ni action (une conférence n\'en contient souvent aucune).',
-      '8. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».'
+      '3. La transcription n\'indique pas qui parle. N\'attribue un propos à une personne que si son nom est dit juste avant (par exemple quand l\'animateur ou le président de séance lui donne la parole) et que personne d\'autre n\'a parlé entre-temps. Au début du texte, après un changement d\'orateur non annoncé, ou au moindre doute, écris « un intervenant ». Ne devine jamais qui a dit quoi et ne mets jamais sous un même nom les arguments de deux personnes.',
+      '4. Une affirmation, une estimation ou un chiffre avancé par un orateur est son propos, pas un fait établi : rapporte-le comme « selon X, … » (ou « selon un intervenant, … »), jamais comme un fait. C\'est indispensable dans un débat ou une émission.',
+      '5. Les repères entre crochets comme « [… 1 min 20 sans son : écran éteint ou autre appli …] » ou « [… pause de 5 min …] » sont des marques techniques ajoutées par l\'application, pas des paroles : ne les résume pas, ne les cite pas et n\'en tire aucune conclusion.',
+      '6. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
+      '7. Une recommandation, une proposition, une revendication, un conseil ou un avis n\'est ni une décision ni une action : rapporte-le comme tel (« X propose de… », « un intervenant recommande… »), dans « Recommandations et propositions ». Une décision ou une action n\'existe que si les participants eux-mêmes la prennent ou s\'engagent à la faire pendant l\'enregistrement. « Il faut que l\'État fasse… » est une proposition. Un débat, une émission ou une conférence n\'en contient en général aucune.',
+      '8. « Responsable non précisé » ne s\'emploie que pour une action dont le responsable n\'est pas nommé, jamais pour une recommandation, une proposition ou un propos.',
+      '9. Ne crée jamais de section vide : une section n\'apparaît que si le texte contient de quoi la remplir. En particulier, pas de section « Décisions et actions » s\'il n\'y a ni décision ni action.',
+      '10. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».'
     ].join('\n');
 
     var STRUCTURE_RESUME = [
       'Structure :',
       '- d\'abord 2 ou 3 phrases de vue d\'ensemble ;',
       '- puis une ligne « Points clés : » suivie des points clés en liste ;',
-      '- puis, seulement s\'il y en a, une ligne « Décisions et actions : » suivie de la liste ; pour chaque action, indique qui en est responsable (ou « responsable non précisé ») et l\'échéance si elle est dite ;',
-      '- puis, seulement s\'il y en a, une ligne « Recommandations : » suivie de la liste ;',
-      '- puis, seulement s\'il y en a, une ligne « Questions restées ouvertes : » suivie de la liste.'
+      '- puis, seulement s\'il y en a, une ligne « Décisions et actions : » suivie de la liste : uniquement ce que les participants ont décidé ou se sont engagés à faire ; pour chaque action, indique qui en est responsable (ou « responsable non précisé ») et l\'échéance si elle est dite ;',
+      '- puis, seulement s\'il y en a, une ligne « Recommandations et propositions : » suivie de la liste ; indique qui les fait seulement si son nom est dit, sinon « un intervenant » ;',
+      '- puis, seulement s\'il y en a, une ligne « Questions restées ouvertes : » suivie de la liste : uniquement les vraies questions posées et restées sans réponse à la fin de l\'enregistrement (pas les questions rhétoriques, ni celles auxquelles quelqu\'un a répondu), 5 au maximum, les plus importantes.'
     ].join('\n');
 
     var CONSIGNES_RESUME = [
       'Tu résumes, en français, la transcription automatique d\'un enregistrement (une réunion, une conférence, un échange…).',
       '',
       CONSIGNES_COMMUNES,
-      '9. Longueur : environ 10 % du texte, 300 mots au maximum.',
+      '11. Longueur : environ 10 % du texte, 300 mots au maximum.',
       '',
       STRUCTURE_RESUME
     ].join('\n');
 
     var RUBRIQUES_INTERMEDIAIRES = [
       'Rubriques possibles, dans cet ordre, chacune seulement s\'il y a de quoi la remplir :',
-      'Sujets abordés ; Faits et chiffres ; Décisions ; Actions (quoi, qui — seulement si son nom est dit, sinon « responsable non précisé » —, échéance si elle est dite) ; Recommandations et propositions ; Questions en suspens ; Passages confus.',
+      'Sujets abordés ; Faits et chiffres cités (chacun avec qui le cite : « selon X » ou « selon un intervenant ») ; Décisions (prises par les participants eux-mêmes) ; Actions (quoi, qui — seulement si son nom est dit, sinon « responsable non précisé » —, échéance si elle est dite) ; Recommandations et propositions (avec qui les fait si son nom est dit, sinon « un intervenant ») ; Questions restées sans réponse dans le morceau (pas les questions rhétoriques) ; Passages confus.',
       'Écris chaque rubrique sur une ligne (par exemple « Décisions : ») suivie de sa liste. Chaque élément de liste commence par sa minute approximative entre crochets, par exemple « - [~min 23] … », estimée d\'après les minutes de début et de fin indiquées.'
     ].join('\n');
 
     var CONSIGNES_MORCEAU = [
       'Tu prépares, en français, le résumé intermédiaire d\'un morceau d\'une longue transcription automatique (réunion, conférence…). Ces notes serviront ensuite à écrire le résumé final.',
-      'Le morceau peut commencer ou finir au milieu d\'un échange : ne conclus rien sur ce qui n\'est pas dans le morceau.',
+      'Le morceau peut commencer ou finir au milieu d\'un échange : ne conclus rien sur ce qui n\'est pas dans le morceau. Tant qu\'aucun nom n\'est donné dans le morceau, l\'orateur est « un intervenant », même si le sujet ou le ton rappelle quelqu\'un.',
       '',
       CONSIGNES_COMMUNES,
-      '9. Longueur : 200 mots au maximum.',
+      '11. Longueur : 200 mots au maximum.',
       '',
       RUBRIQUES_INTERMEDIAIRES
     ].join('\n');
@@ -2938,11 +3077,11 @@
     var REGLES_ASSEMBLAGE = [
       'Règles d\'assemblage :',
       'A. N\'utilise que ce qui figure dans les résumés intermédiaires : n\'ajoute rien.',
-      'B. Fusionne les points qui reviennent dans plusieurs morceaux : chacun ne doit apparaître qu\'une fois.',
+      'B. Fusionne les points qui reviennent dans plusieurs morceaux : chacun ne doit apparaître qu\'une fois. Ne fusionne jamais deux points attribués à des personnes différentes, et garde l\'attribution exacte de chacun (« selon X »).',
       'C. Si une décision, un chiffre, une date ou une échéance change au cours de l\'enregistrement, la version la plus tardive (minute la plus grande) est la version finale ; mentionne l\'ancienne entre parenthèses, par exemple « livraison le 12 mars (d\'abord prévue le 5 mars) ».',
-      'D. Une question en suspens dans un morceau mais tranchée plus loin n\'est plus une question ouverte : elle devient une décision.',
-      'E. Garde une personne comme auteur ou responsable d\'un point seulement si un résumé intermédiaire la nomme explicitement pour ce point précis. Ne déduis jamais une attribution à partir d\'un autre point ou d\'un autre morceau ; sinon, écris « responsable non précisé ».',
-      'F. Une recommandation reste une recommandation, même si elle revient plusieurs fois.'
+      'D. Une question en suspens dans un morceau mais traitée plus loin n\'est plus une question ouverte. Elle ne devient une décision que si les participants eux-mêmes la tranchent ; la réponse ou l\'avis d\'un intervenant n\'est pas une décision.',
+      'E. Garde une personne comme auteur d\'un propos, d\'un chiffre ou d\'une proposition, ou comme responsable d\'une action, seulement si un résumé intermédiaire la nomme explicitement pour ce point précis. Ne déduis jamais une attribution à partir d\'un autre point ou d\'un autre morceau ; sinon, écris « un intervenant » (ou, pour une action seulement, « responsable non précisé »).',
+      'F. Une recommandation ou une proposition reste une recommandation ou une proposition, même si elle revient plusieurs fois ou si plusieurs intervenants la soutiennent.'
     ].join('\n');
 
     function consignesSynthese(motsMax) {
@@ -2950,7 +3089,7 @@
         'Tu écris, en français, le résumé final d\'une longue transcription automatique (réunion, conférence…), à partir des résumés intermédiaires de ses morceaux, donnés dans l\'ordre chronologique.',
         '',
         CONSIGNES_COMMUNES,
-        '9. Longueur : ' + motsMax + ' mots au maximum. Ne recopie pas les minutes « [~min …] ».',
+        '11. Longueur : ' + motsMax + ' mots au maximum. Ne recopie pas les minutes « [~min …] ».',
         '',
         REGLES_ASSEMBLAGE,
         '',
@@ -2962,7 +3101,7 @@
       'Tu fusionnes, en français, les résumés intermédiaires consécutifs d\'une partie d\'une longue transcription automatique en un seul résumé intermédiaire. Il servira ensuite, avec les autres parties, à écrire le résumé final.',
       '',
       CONSIGNES_COMMUNES,
-      '9. Longueur : 300 mots au maximum.',
+      '11. Longueur : 300 mots au maximum.',
       '',
       REGLES_ASSEMBLAGE,
       '',
@@ -3491,9 +3630,12 @@
     // ---------- Historique (stockage IndexedDB sur le téléphone) ----------
     // Deux « magasins » dans la base : les textes (petits, listés souvent) et les audios (gros, lus à la demande).
     var NOM_BASE_HISTORIQUE = 'transcripteur';
-    var VERSION_BASE_HISTORIQUE = 1;
+    var VERSION_BASE_HISTORIQUE = 2;
     var MAGASIN_TRANSCRIPTIONS = 'transcriptions'; // { id, date, source, nomFichierAudio, dureeSecondes, texte, statut, aAudio, typeAudio, tailleAudio }
     var MAGASIN_AUDIOS = 'audios';                 // { id, audio: Blob }
+    // Données brutes de transcription, à part pour ne pas alourdir la liste de l'historique (plusieurs centaines de Ko
+    // pour une heure) : { id, appels: [{ morceau, tentative, prompt, statutHttp, reponseBrute, … }], passagesAbimes }
+    var MAGASIN_DIAGNOSTICS = 'diagnostics';
     var NOM_STOCKAGE_CONSERVER_AUDIO_IMPORTS = 'transcripteur_conserver_audio_imports';
     var DELAI_CONFIRMATION = 4000;                 // ms pour confirmer une suppression (deuxième appui)
 
@@ -3535,6 +3677,9 @@
           }
           if (!base.objectStoreNames.contains(MAGASIN_AUDIOS)) {
             base.createObjectStore(MAGASIN_AUDIOS, { keyPath: 'id' });
+          }
+          if (!base.objectStoreNames.contains(MAGASIN_DIAGNOSTICS)) {
+            base.createObjectStore(MAGASIN_DIAGNOSTICS, { keyPath: 'id' });
           }
         };
         demande.onsuccess = function () { resoudre(demande.result); };
@@ -3611,6 +3756,30 @@
       }).then(function () { rafraichirHistoriqueSiVisible(id); });
     }
 
+    // Enregistre une transcription terminée dans une entrée, avec ses données brutes de transcription.
+    // resultat : { texte, diagnostic: { appels, passagesAbimes } } (voir transcrireAudio).
+    function enregistrerTranscriptionDansEntree(id, resultat) {
+      var diagnostic = resultat.diagnostic || { appels: [], passagesAbimes: [] };
+      return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_DIAGNOSTICS], 'readwrite', function (m) {
+        var demande = m[MAGASIN_TRANSCRIPTIONS].get(id);
+        demande.onsuccess = function () {
+          if (!demande.result) return;
+          m[MAGASIN_TRANSCRIPTIONS].put(Object.assign(demande.result, {
+            texte: resultat.texte, statut: 'transcrit', resume: null, resumeEnCours: null,
+            passagesAbimes: diagnostic.passagesAbimes, aDiagnostic: true
+          }));
+          m[MAGASIN_DIAGNOSTICS].put({ id: id, appels: diagnostic.appels, passagesAbimes: diagnostic.passagesAbimes });
+        };
+      }).then(function () { rafraichirHistoriqueSiVisible(id); });
+    }
+
+    function lireDiagnostic(id) {
+      return transactionHistorique([MAGASIN_DIAGNOSTICS], 'readonly', function (m, definirResultat) {
+        var demande = m[MAGASIN_DIAGNOSTICS].get(id);
+        demande.onsuccess = function () { definirResultat(demande.result || null); };
+      });
+    }
+
     // Toutes les entrées, de la plus récente à la plus ancienne.
     function lireHistorique() {
       return transactionHistorique([MAGASIN_TRANSCRIPTIONS], 'readonly', function (m, definirResultat) {
@@ -3636,10 +3805,11 @@
     }
 
     function supprimerEntrees(ids) {
-      return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_AUDIOS], 'readwrite', function (m) {
+      return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_AUDIOS, MAGASIN_DIAGNOSTICS], 'readwrite', function (m) {
         ids.forEach(function (id) {
           m[MAGASIN_TRANSCRIPTIONS].delete(id);
           m[MAGASIN_AUDIOS].delete(id);
+          m[MAGASIN_DIAGNOSTICS].delete(id);
         });
       });
     }
@@ -3657,9 +3827,10 @@
     }
 
     function toutEffacerHistorique() {
-      return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_AUDIOS], 'readwrite', function (m) {
+      return transactionHistorique([MAGASIN_TRANSCRIPTIONS, MAGASIN_AUDIOS, MAGASIN_DIAGNOSTICS], 'readwrite', function (m) {
         m[MAGASIN_TRANSCRIPTIONS].clear();
         m[MAGASIN_AUDIOS].clear();
+        m[MAGASIN_DIAGNOSTICS].clear();
       });
     }
 
@@ -3762,6 +3933,12 @@
         etiquetteMicro.className = 'etiquette-alerte';
         etiquetteMicro.textContent = '⚠ micro coupé';
         entete.appendChild(etiquetteMicro);
+      }
+      if (entree.passagesAbimes && entree.passagesAbimes.length) {
+        var etiquetteAbime = document.createElement('span');
+        etiquetteAbime.className = 'etiquette-alerte';
+        etiquetteAbime.textContent = '⚠ passages abîmés';
+        entete.appendChild(etiquetteAbime);
       }
       if (entree.resume && entree.resume.texte) {
         var etiquetteResume = document.createElement('span');
@@ -3887,7 +4064,15 @@
           infos.push('⚠ Micro coupé : ' + decrirePassagesMuets(entree.passagesMuets));
         }
         if (entree.pauses && entree.pauses.length) infos.push(decrirePauses(entree.pauses));
+        if (entree.passagesAbimes && entree.passagesAbimes.length) {
+          infos.push('⚠ Passages abîmés par Whisper : ' + entree.passagesAbimes.map(function (a) { return formaterDuree(a.debut); }).join(', '));
+        }
         sousTitreDetail.textContent = infos.join(' · ');
+        if (!memeEntree) {
+          donneesBrutes.open = false;
+          texteDonneesBrutes.textContent = '';
+        }
+        donneesBrutes.hidden = !entree.aDiagnostic;
         texteDetail.textContent = entree.texte || '';
         if (!memeEntree) cadreResumeHistorique.vider();
         cadreResumeHistorique.afficher(entree.texte ? entree.resume : null);
@@ -3965,18 +4150,20 @@
       transcrireAudio(audio, nomFichier, function (message, textePartiel) {
         afficherMessageDans(messageDetail, message, '');
         texteDetail.textContent = textePartiel;
-      }, reperesTranscription(entree.passagesMuets, entree.pauses)).then(function (texte) {
+      }, reperesTranscription(entree.passagesMuets, entree.pauses)).then(function (resultat) {
         transcriptionHistoriqueEnCours = false;
         boutonTranscrireHistorique.disabled = false;
         boutonTranscrireHistorique.textContent = 'Transcrire';
+        var texte = resultat.texte;
         if (!texte) {
           texteDetail.textContent = '';
           afficherMessageDans(messageDetail, 'Aucune parole détectée.', 'erreur');
           return;
         }
-        afficherMessageDans(messageDetail, '', '');
+        var alerte = texteAlertePassagesAbimes(resultat.diagnostic.passagesAbimes);
+        afficherMessageDans(messageDetail, alerte, alerte ? 'erreur' : '');
         texteDetail.textContent = texte;
-        return mettreAJourEntree(entree.id, { texte: texte, statut: 'transcrit', resume: null, resumeEnCours: null });
+        return enregistrerTranscriptionDansEntree(entree.id, resultat);
       }).catch(function (erreur) {
         transcriptionHistoriqueEnCours = false;
         boutonTranscrireHistorique.disabled = false;
@@ -4012,6 +4199,95 @@
         }).catch(function () {
           afficherMessageDans(messageDetail, 'La suppression a échoué.', 'erreur');
         });
+      });
+    });
+
+    // ---------- Données brutes de transcription (diagnostic) ----------
+    var donneesBrutes = document.getElementById('donnees-brutes-historique');
+    var texteDonneesBrutes = document.getElementById('texte-donnees-brutes');
+    var boutonExporterDiagnostic = document.getElementById('bouton-exporter-diagnostic');
+
+    function secondesLisibles(valeur) {
+      return typeof valeur === 'number' ? formaterDuree(valeur) + ' (' + valeur.toFixed(2) + ' s)' : '?';
+    }
+
+    // Version lisible d'un appel à Groq : ce qui a été envoyé, puis chaque phrase reçue avec ses mesures.
+    function texteAppelLisible(appel) {
+      var lignes = ['=== Morceau ' + (appel.morceau || 1) + ' sur ' + (appel.morceaux || 1) + ' · tentative ' + (appel.tentative || '?') +
+        (appel.versionGardee ? ' · version gardée' : '') + ' ==='];
+      lignes.push('Envoyé le ' + (appel.date || '?') + ' · ' + (appel.fichier || '?') + ' · ' + formaterOctets(appel.tailleOctets || 0) +
+        ' · début à ' + formaterDuree(appel.debutSecondes || 0) + ' · ' + (appel.modele || '?') + ', langue ' + (appel.langue || '?') +
+        ', température ' + appel.temperature);
+      lignes.push(appel.prompt
+        ? 'Contexte envoyé (prompt, ' + appel.prompt.length + ' caractères, ' + appel.promptOctetsUtf8 + ' octets UTF-8) : « ' + appel.prompt + ' »'
+        : 'Aucun contexte envoyé (prompt vide).');
+      if (appel.erreur) lignes.push('Erreur : ' + appel.erreur);
+      if (appel.statutHttp !== undefined) lignes.push('Réponse HTTP ' + appel.statutHttp + ' · ' + (appel.reponseBrute || '').length + ' caractères');
+      if (typeof appel.passagesAbimes === 'number') lignes.push('Passages abîmés détectés : ' + appel.passagesAbimes);
+      var donnees = null;
+      try { donnees = JSON.parse(appel.reponseBrute); } catch (e) {}
+      if (donnees && Array.isArray(donnees.segments)) {
+        lignes.push('Texte complet reçu (champ « text ») :', donnees.text || '', '', 'Phrases reçues (segments ; heures comptées depuis le début du morceau) :');
+        donnees.segments.forEach(function (seg) {
+          var texte = seg.text || '';
+          lignes.push('[' + secondesLisibles(seg.start) + ' → ' + secondesLisibles(seg.end) + '] ' +
+            'no_speech_prob ' + (typeof seg.no_speech_prob === 'number' ? seg.no_speech_prob.toFixed(3) : '?') +
+            ' · avg_logprob ' + (typeof seg.avg_logprob === 'number' ? seg.avg_logprob.toFixed(3) : '?') +
+            ' · compression_ratio ' + (typeof seg.compression_ratio === 'number' ? seg.compression_ratio.toFixed(2) : '?') +
+            (estTexteAbime(texte.trim()) ? ' · ⚠ ABÎMÉ' : '') + '\n    ' + texte.trim());
+        });
+      } else if (appel.reponseBrute) {
+        lignes.push('Réponse brute :', appel.reponseBrute.slice(0, 5000) + (appel.reponseBrute.length > 5000 ? '…' : ''));
+      }
+      return lignes.join('\n');
+    }
+
+    // Le contenu n'est chargé qu'à l'ouverture du bloc (il peut être long).
+    donneesBrutes.addEventListener('toggle', function () {
+      if (!donneesBrutes.open || !entreeDetail || texteDonneesBrutes.textContent) return;
+      var id = entreeDetail.id;
+      texteDonneesBrutes.textContent = 'Chargement…';
+      lireDiagnostic(id).then(function (diagnostic) {
+        if (!entreeDetail || entreeDetail.id !== id) return;
+        texteDonneesBrutes.textContent = diagnostic && diagnostic.appels && diagnostic.appels.length
+          ? diagnostic.appels.map(texteAppelLisible).join('\n\n')
+          : 'Pas de données brutes pour cette transcription.';
+      }).catch(function () {
+        texteDonneesBrutes.textContent = 'Impossible de lire les données brutes.';
+      });
+    });
+
+    // Fichier .json à envoyer pour analyse : l'entrée, le texte final et, pour chaque appel à Groq,
+    // ce qui a été envoyé et la réponse brute exacte (champ reponseBrute, recopié tel quel).
+    boutonExporterDiagnostic.addEventListener('click', function () {
+      if (!entreeDetail) return;
+      var entree = entreeDetail;
+      lireDiagnostic(entree.id).then(function (diagnostic) {
+        var contenu = {
+          application: 'Transcripteur',
+          typeExport: 'diagnostic de transcription',
+          exporteLe: new Date().toISOString(),
+          navigateur: navigator.userAgent,
+          entree: {
+            date: new Date(entree.date).toISOString(),
+            source: entree.source,
+            nomFichierAudio: entree.nomFichierAudio || null,
+            dureeSecondes: entree.dureeSecondes || null,
+            typeAudio: entree.typeAudio || null,
+            tailleAudio: entree.tailleAudio || null,
+            passagesMuets: entree.passagesMuets || [],
+            pauses: entree.pauses || []
+          },
+          passagesAbimes: diagnostic ? diagnostic.passagesAbimes : [],
+          texteFinal: entree.texte || '',
+          appels: diagnostic ? diagnostic.appels : []
+        };
+        var d = new Date(entree.date);
+        var nomFichier = 'diagnostic-transcription-' + d.getFullYear() + '-' + deuxChiffres(d.getMonth() + 1) + '-' + deuxChiffres(d.getDate()) +
+          '-' + deuxChiffres(d.getHours()) + 'h' + deuxChiffres(d.getMinutes()) + '.json';
+        telechargerContenu(JSON.stringify(contenu, null, 2), nomFichier, true);
+      }).catch(function () {
+        afficherMessageDans(messageDetail, 'L\'export du diagnostic a échoué.', 'erreur');
       });
     });
 

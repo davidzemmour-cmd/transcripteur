@@ -32,23 +32,28 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 12 ter | Pause et reprise dans le même enregistrement |
 | — | Correctif : fausse alerte « micro coupé » au départ |
 | 13 | Résumé libre des textes courts |
-| 14 | Résumé des longues réunions et des conférences — testé sur un débat radio de 51 min (3 intervenants) : correctifs en 14 bis |
+| 14 | Résumé des longues réunions et des conférences (testé sur un débat radio de 51 min : correctifs en 14 bis) |
 
 ## Étapes à venir
 
-### 14 bis — Correctifs après le test sur un débat radio
-**Transcription (prioritaire).** Dans certains passages, Whisper renvoie un texte abîmé : chaque mot est coupé à son premier accent ou à son apostrophe, et la ponctuation disparaît (« Je viens d famille juive fran r sioniste… »).
-- Diagnostic : aucun traitement de l'appli ne modifie le texte gardé. Les phrases de Whisper sont seulement nettoyées des espaces (`trim`) et mises bout à bout. `normaliserPhrase` retire bien les accents et la ponctuation, mais seulement sur une copie qui sert à la comparaison avec les phrases inventées. Le texte arrive donc déjà abîmé de Groq/Whisper.
-- Ce que fait l'appli : pour un long fichier découpé en morceaux de 10 min, les 200 derniers caractères du texte déjà transcrit sont envoyés à Whisper comme `prompt`. Whisper imite le style de ce `prompt`. Si un morceau revient abîmé, le morceau suivant reçoit un `prompt` abîmé et risque de l'être aussi : l'erreur peut se propager jusqu'à la fin.
-- Conséquence : le filtre des phrases inventées compare des phrases entières. « Sous Soci Radio » ne correspond plus à « sous titrage societe radio canada » et n'est donc plus retiré.
-- À faire : repérer un texte abîmé (aucun accent ni apostrophe et presque aucune ponctuation sur un passage assez long, ou beaucoup de mots d'une ou deux lettres). Dans ce cas, retranscrire le morceau sans `prompt`, et ne jamais envoyer un texte abîmé comme `prompt` au morceau suivant. Si le texte reste abîmé, le garder mais prévenir l'utilisateur. Ajouter au filtre les formes abîmées des génériques (« sous soci radio »).
+### 14 bis — Correctifs après le test sur un débat radio — **pull request en cours**
+**Transcription.** Dans de courts passages, Whisper renvoie un texte abîmé : chaque mot est coupé à son premier accent, à son apostrophe ou à son trait d'union, et la ponctuation disparaît (« Je viens d famille juive fran r sioniste… »).
+- Diagnostic : aucun traitement de l'appli ne modifie le texte gardé (les phrases de Whisper sont seulement nettoyées des espaces et mises bout à bout ; `normaliserPhrase` ne travaille que sur une copie servant à la comparaison). Le premier passage abîmé du test se trouvait dans le premier morceau, envoyé sans contexte, au milieu de texte sain : le défaut vient donc de la réponse de Groq/Whisper. La propagation par le contexte (les 200 derniers caractères envoyés comme `prompt` au morceau suivant) pouvait seulement l'aggraver.
+- Encodage du `prompt` vérifié : FormData l'envoie en UTF-8 correct (« ç » = `c3 a7`, « ’ » = `e2 80 99`).
+- Fait :
+  - réponse brute de Groq gardée pour chaque appel (texte, segments, ce qui a été envoyé, y compris le `prompt`), dans un magasin à part de l'historique (base passée en version 2). Bloc replié « Données brutes de transcription » dans le détail de l'historique, et bouton « Exporter le diagnostic (.json) » ;
+  - détection d'un passage abîmé, phrase par phrase : des « d », « j », « l », « qu »… isolés dans une phrase sans aucun accent ni apostrophe ;
+  - morceau abîmé retranscrit une seule fois sans contexte ; la version la moins abîmée est gardée. Si le défaut persiste, alerte à l'écran avec les minutes concernées, étiquette « ⚠ passages abîmés » dans l'historique ;
+  - un passage abîmé n'est jamais envoyé comme contexte : le contexte repart après le dernier passage abîmé et commence sur un mot entier ;
+  - formes abîmées des génériques ajoutées au filtre (« Sous Soci Radio »…).
+- Limite : un morceau déjà envoyé sans contexte est retranscrit avec exactement la même requête. Le nouvel essai ne peut aider que si Groq ne répond pas toujours pareil. Les données brutes diront si c'est le cas.
 
-**Résumé : consignes non respectées.**
-- Mauvaise attribution : un argument d'un intervenant est attribué à un autre. Causes probables : la règle 3 est écrite pour une réunion. Dans un débat, le nom n'est dit qu'au moment où l'animateur donne la parole. Un morceau de résumé (11 000 caractères) peut commencer au milieu d'une intervention dont le nom est resté dans le morceau précédent, et la fusion des points (règle B) peut réunir deux arguments sous un seul nom. Correctif : un propos n'est attribué que si le nom est dit juste avant (« X, à vous ») et qu'aucun autre intervenant n'a pris la parole entre-temps. Au début d'un morceau, ou en cas de doute, écrire « un intervenant ». Ne jamais fusionner les arguments de deux personnes.
-- Propositions classées dans « Décisions et actions » : les résumés intermédiaires ont une rubrique « Recommandations et propositions », mais la structure finale n'a que « Recommandations ». Le modèle range donc les propositions ailleurs. Dans un débat, « il faut que l'État fasse X » ressemble aussi à une action. Correctif : renommer la rubrique finale en « Recommandations et propositions ». Une décision ou une action doit être actée par les participants eux-mêmes ; dans un débat, il n'y en a en général aucune. Restreindre la règle D aux réunions : la réponse d'un intervenant n'est pas une décision.
-- Affirmations présentées comme des faits : la rubrique « Faits et chiffres » et la règle 2 poussent à recopier les chiffres sans dire qui les cite. Nouvelle consigne : dans un débat, une affirmation ou un chiffre est rapporté comme « selon X » (ou « selon un intervenant »), jamais comme un fait. Rubrique intermédiaire renommée « Faits et chiffres cités (avec qui les cite) ».
-- « Responsable non précisé » : réservé aux actions (règle 3 et règle E). Jamais sur une recommandation, une proposition ou un propos.
-- Questions ouvertes : seulement les vraies questions laissées sans réponse, pas les questions rhétoriques ni celles auxquelles un intervenant a répondu. 5 au maximum.
+**Résumé : consignes corrigées.**
+- Attribution : un propos n'est attribué que si le nom est dit juste avant (« X, à vous ») et que personne d'autre n'a parlé entre-temps ; sinon « un intervenant ». Jamais deux personnes sous un même nom, ni à la fusion des morceaux.
+- Affirmations et chiffres rapportés « selon X » (ou « selon un intervenant »), jamais comme des faits. Rubrique intermédiaire « Faits et chiffres cités (avec qui les cite) ».
+- Propositions : rubrique finale « Recommandations et propositions ». Une décision ou une action doit venir des participants eux-mêmes ; « il faut que l'État fasse… » est une proposition. La réponse d'un intervenant n'est pas une décision.
+- « Responsable non précisé » réservé aux actions.
+- Questions restées ouvertes : seulement les vraies questions sans réponse, pas les questions rhétoriques, 5 au maximum.
 
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
 Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.
