@@ -38,6 +38,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 ter | Phrases abîmées par Groq reconstituées à partir de leurs jetons (dictionnaire de Whisper dans le dépôt), nouvel essai supprimé ; voir « Défaut de Groq » ci-dessous |
 | 14 quater | Numéro de version en bas de Réglages et dans l'export de diagnostic ; bandeau « Nouvelle version disponible : toucher pour recharger » (confirmation si un travail est en cours) |
 | 14 quinquies | Passages perdus par Groq retranscrits par extraits de 30 à 60 s (trou, phrase encore abîmée, phrase pauvre en jetons) ; repère « [… passage non transcrit …] » ; testée en réel sur le débat radio : réponse de Prasant et minute sur le Hamas récupérées, transcription complète en 35 s environ. Détails ci-dessous |
+| 14 sexies | Doublons aux jointures retirés (mots de l'extrait qui répètent les phrases voisines), génériques retirés avant la mesure, critère « peu de texte » revu (fausse alerte de 9:32 supprimée) ; testée en réel (export de 20 h 37) |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -99,9 +100,7 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
 
 **Test réel** (export de 20 h 00, v13) : réponse de Prasant récupérée (extrait de 34 s, 0 mot absent), passage du Hamas récupéré (2 extraits, de 32 mots absents à 0). Trois défauts, corrigés en 14 sexies.
 
-## Étapes à venir
-
-### 14 sexies — Doublons aux jointures, génériques, fausse alerte — **pull request en cours**
+### Correctifs de l'étape 14 sexies
 - **Doublons aux jointures** (« Réplique le 7 octobre… Réplique le 7 octobre », « elle aussi décédée. Elle aussi décédé. », « ça donne victimes ça ne donne pas des droits ») :
   - cause : les phrases des marges n'étaient déjà pas insérées, mais une phrase de l'extrait dont le milieu tombe dans le trou peut **déborder** sur la phrase d'origine voisine (« Réplique le 7 octobre… Mickaël Prasant » de 0:26 à 0:42, pour un trou qui finit à 0:35,6) ;
   - correctif : les premiers et derniers mots de l'extrait qui répètent la fin de la phrase d'avant ou le début de la phrase d'après sont retirés de l'extrait. La comparaison se fait sans accents ni ponctuation, avec des mots « pareils » s'ils ont les 4 mêmes premières lettres (décédée / décédé, Prasant / Prasent), et 3 mots sur 4 retrouvés dans l'ordre suffisent. On garde la répétition la plus courte qui retrouve le plus de mots, pour ne pas retirer un mot vraiment dit deux fois (« … de victimes. Victimes, ça ne donne pas des droits »). Le diagnostic indique le nombre de mots retirés.
@@ -110,6 +109,18 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
 - **Test** : en rejouant l'export de 20 h 00 (vraies réponses de Groq, morceaux et extraits), « Réplique le 7 octobre », « aussi décédé », « des droits » et « Et vous, Mickaël » n'apparaissent plus qu'une fois. Prasant et le Hamas sont toujours récupérés. Les tests de 14 quinquies (parcours complet WAV, gros WAV, vidéo MP4 ; règle des trous) passent toujours.
 - Reste : un mot répété par Groq à l'intérieur même d'un extrait (« par le Hamas. On / On n'en parle jamais ») n'est pas traité ; ce n'est pas une jointure.
 - Version 14 sexies (v14).
+
+## Étapes à venir
+
+### 14 septies — Phrase d'extrait à cheval sur la fin du trou — **pull request en cours**
+Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyait mon père, de ce en quoi croyait mon épouse Valérie, militante sioniste et socialiste, elle aussi décédée. » avait disparu. L'extrait de 2:45 l'avait bien rendue, mais il avait été compté à 0 jeton/s et refusé.
+- **Cause** : le trou finissait à 3:06,1, où Groq place « Le livre que j'ai fait… » dans la réponse du morceau. Dans l'extrait, la phrase va de 3:04,7 à 3:09,2 : son milieu (3:07) tombait après le trou, et elle était écartée. La fin, « socialiste, elle aussi décédée. » (3:09,2 à 3:10,7), ne touchait même plus le trou. Les minutages de l'extrait et du morceau diffèrent ici d'environ 4 s.
+- **Correctif** :
+  - une phrase de l'extrait qui **chevauche** la partie est comptée et gardée, même si elle déborde. Les phrases qui la prolongent sans interruption (moins de 1 s d'écart, jusqu'à 6 s au-delà de la partie) sont gardées aussi ;
+  - on retire ensuite seulement les mots qui répètent les phrases voisines. La comparaison ignore maintenant les élisions : « qu'Israël » correspond à « que Israël », « l'enfant » à « enfant » ;
+  - les phrases insérées sont ramenées dans la partie, dans leur ordre, juste avant la phrase d'origine suivante : elles restent groupées à la place du trou.
+- **Test** : en rejouant les exports de 20 h 00 et de 20 h 37 (vraies réponses de Groq, morceaux et extraits), la phrase revient dans les deux, à sa place, une seule fois. Aucune répétition aux jointures : « Réplique le 7 octobre », « aussi décédé(e) », « des droits », « Et vous, Mickaël » une seule fois chacun. Prasant et le Hamas sont toujours récupérés. La détection sur les 5 exports et les tests de 14 quinquies (parcours complet, règle des trous) sont inchangés.
+- Version 14 septies (v15).
 
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
 Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.

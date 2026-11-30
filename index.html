@@ -499,7 +499,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '14 sexies (v14)';
+    var VERSION_APPLI = '14 septies (v15)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -1931,6 +1931,7 @@
     var MARGE_EXTRAIT_SECONDES = 3;           // de chaque côté du passage, pour le contexte sonore
     var DUREE_MIN_EXTRAIT_SECONDES = 30;
     var DUREE_MAX_EXTRAIT_SECONDES = 60;      // au-delà, le passage est coupé en plusieurs extraits
+    var ECART_CONTINUITE_SECONDES = 1;        // deux phrases de l'extrait séparées de moins de 1 s se suivent
 
     function debutSegment(segment) { return segment.start || 0; }
     function finSegment(segment) { return typeof segment.end === 'number' ? segment.end : debutSegment(segment); }
@@ -2041,8 +2042,12 @@
     // Une phrase de l'extrait dont le milieu tombe dans le passage peut déborder sur la phrase d'origine voisine
     // (« Réplique le 7 octobre… » de 0:26 à 0:42 pour un trou qui finit à 0:35) : ses premiers ou derniers mots
     // répètent alors la fin de la phrase d'avant ou le début de la phrase d'après. On les retire de l'extrait.
+    // Un mot comparé par mot du texte (même découpage que retirerMots), sans accents ni ponctuation ; l'élision
+    // est retirée (« qu'Israël » -> « israel », « l'enfant » -> « enfant ») pour que « que Israël » corresponde.
     function motsCompares(texte) {
-      return (texte || '').split(/\s+/).map(normaliserPhrase).filter(Boolean);
+      return (texte || '').trim().split(/\s+/).filter(Boolean).map(function (mot) {
+        return normaliserPhrase(mot.replace(/^[^'’\s]{1,7}['’](?=\S)/, '')).replace(/ /g, '');
+      });
     }
 
     // Deux mots « pareils » : identiques, ou de même début sur au moins 4 lettres (décédée / décédé, Prasant / Prasent).
@@ -2101,12 +2106,26 @@
       return depuisLaFin ? gardees.reverse() : gardees;
     }
 
-    // Phrases de l'extrait à insérer dans la partie : seulement les phrases utiles (sans « ... » ni génériques
-    // inventés) dont le milieu tombe dans la partie, sans les mots qui répètent les phrases d'origine voisines.
-    // Renvoie { phrases, retiresDebut, retiresFin }.
+    // Phrases de l'extrait à insérer dans la partie : les phrases utiles (sans « ... » ni génériques inventés) qui
+    // chevauchent la partie, même si elles débordent (Groq place parfois une phrase à cheval sur la fin du trou),
+    // plus celles qui les prolongent sans interruption (moins de 1 s d'écart, jusqu'à 6 s au-delà de la partie) :
+    // les minutages de l'extrait et du morceau peuvent différer de plusieurs secondes, et la fin d'une phrase
+    // (« socialiste, elle aussi décédée. ») peut tomber juste après le trou. On retire ensuite les mots qui
+    // répètent les phrases d'origine voisines. Leurs minutages sont ensuite ramenés dans la partie,
+    // dans leur ordre, pour qu'elles restent groupées à la place du trou (et ne s'intercalent pas avec la phrase
+    // d'origine suivante). Renvoie { phrases, retiresDebut, retiresFin }.
     function phrasesAInserer(nouveaux, segmentsOrigine, partie) {
       var dansPartie = function (seg) { var m = milieuSegment(seg); return m >= partie.debut && m <= partie.fin; };
-      var phrases = nouveaux.filter(function (seg) { return dansPartie(seg) && phraseUtile(seg); });
+      var chevauche = function (seg) { return debutSegment(seg) < partie.fin && finSegment(seg) > partie.debut; };
+      var utiles = nouveaux.filter(phraseUtile).sort(function (a, b) { return debutSegment(a) - debutSegment(b); });
+      var premiere = -1, derniere = -1;
+      utiles.forEach(function (seg, i) { if (chevauche(seg)) { if (premiere < 0) premiere = i; derniere = i; } });
+      if (premiere < 0) return { phrases: [], retiresDebut: 0, retiresFin: 0 };
+      while (premiere > 0 && finSegment(utiles[premiere - 1]) >= debutSegment(utiles[premiere]) - ECART_CONTINUITE_SECONDES &&
+        finSegment(utiles[premiere - 1]) > partie.debut - 2 * MARGE_EXTRAIT_SECONDES) premiere--;
+      while (derniere < utiles.length - 1 && debutSegment(utiles[derniere + 1]) <= finSegment(utiles[derniere]) + ECART_CONTINUITE_SECONDES &&
+        debutSegment(utiles[derniere + 1]) < partie.fin + 2 * MARGE_EXTRAIT_SECONDES) derniere++;
+      var phrases = utiles.slice(premiere, derniere + 1);
       var voisines = segmentsOrigine.filter(function (seg) { return !dansPartie(seg) && phraseUtile(seg); });
       var avant = voisines.filter(function (seg) { return finSegment(seg) <= partie.debut + 1 && finSegment(seg) >= partie.debut - 20; })
         .map(function (seg) { return seg.text; }).join(' ');
@@ -2118,6 +2137,16 @@
       texte = phrases.map(function (seg) { return seg.text; }).join(' ');
       var retiresFin = recouvrementFin(motsCompares(texte), motsCompares(apres));
       phrases = retirerMots(phrases, retiresFin, true);
+      // Juste avant la fin de la partie au plus tard : la phrase d'origine suivante commence souvent pile à la fin du
+      // trou, et une phrase insérée doit toujours passer avant elle (à égalité, l'ordre de l'extrait est conservé).
+      var limite = Math.max(partie.debut, partie.fin - 0.01);
+      var debutPrecedent = partie.debut;
+      phrases = phrases.map(function (seg) {
+        var debut = Math.min(limite, Math.max(debutPrecedent, debutSegment(seg)));
+        var fin = Math.max(debut, Math.min(limite, finSegment(seg)));
+        debutPrecedent = debut;
+        return Object.assign({}, seg, { start: debut, end: fin, startExtrait: debutSegment(seg), endExtrait: finSegment(seg) });
+      });
       return { phrases: phrases, retiresDebut: retiresDebut, retiresFin: retiresFin };
     }
 
