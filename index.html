@@ -52,6 +52,15 @@
       display: block;
     }
     .aide-installation { margin-top: 8px !important; line-height: 1.5; }
+    .version-appli { margin-top: 32px !important; font-size: 13px; text-align: center; }
+    /* Bandeau « Nouvelle version disponible », juste au-dessus de la barre du bas */
+    .avec-bandeau-mise-a-jour main { padding-bottom: calc(var(--hauteur-navigation) + 80px + env(safe-area-inset-bottom)); }
+    .bandeau-mise-a-jour {
+      position: fixed; left: 0; right: 0;
+      bottom: calc(var(--hauteur-navigation) + env(safe-area-inset-bottom));
+      width: 100%; border: none; border-radius: 0; padding: 14px 16px;
+      background: var(--couleur-bandeau); color: #ffffff; font: inherit; font-weight: 600; cursor: pointer;
+    }
     header h1 { margin: 0; font-size: 20px; }
 
     /* Zone des écrans */
@@ -473,8 +482,12 @@
       <p id="etat-installation"></p>
       <button type="button" id="bouton-installer" class="bouton-principal bouton-pleine-largeur" hidden>Installer l'appli</button>
       <p id="aide-installation" class="aide-installation" hidden></p>
+
+      <p id="version-appli" class="version-appli"></p>
     </section>
   </main>
+
+  <button type="button" id="bandeau-mise-a-jour" class="bandeau-mise-a-jour" hidden>Nouvelle version disponible : toucher pour recharger</button>
 
   <nav>
     <button type="button" data-ecran="enregistrer"><span class="icone">🎙️</span>Enregistrer</button>
@@ -484,6 +497,10 @@
   </nav>
 
   <script>
+    // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
+    // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
+    var VERSION_APPLI = '14 quater (v12)';
+
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
     function afficherEcran(nomEcran) {
@@ -1546,6 +1563,7 @@
       formulaire.append('temperature', '0');
       if (contexte) formulaire.append('prompt', contexte); // fin du morceau précédent, pour la continuité
       Object.assign(appel, {
+        versionAppli: VERSION_APPLI,
         date: new Date().toISOString(),
         fichier: nomFichier,
         tailleOctets: fichierAudio.size,
@@ -4338,6 +4356,7 @@
       // tentative / versionGardee : seulement dans les diagnostics faits avant l'étape 14 ter (nouvel essai supprimé).
       var lignes = ['=== Morceau ' + (appel.morceau || 1) + ' sur ' + (appel.morceaux || 1) +
         (appel.tentative ? ' · tentative ' + appel.tentative : '') + (appel.versionGardee ? ' · version gardée' : '') + ' ==='];
+      lignes.push('Version de l\'appli : ' + (appel.versionAppli || 'antérieure à 14 quater'));
       lignes.push('Envoyé le ' + (appel.date || '?') + ' · ' + (appel.fichier || '?') + ' · ' + formaterOctets(appel.tailleOctets || 0) +
         ' · début à ' + formaterDuree(appel.debutSecondes || 0) + ' · ' + (appel.modele || '?') + ', langue ' + (appel.langue || '?') +
         ', température ' + appel.temperature);
@@ -4397,6 +4416,8 @@
         var contenu = {
           application: 'Transcripteur',
           typeExport: 'diagnostic de transcription',
+          versionAppli: VERSION_APPLI, // version qui fait l'export ; celle qui a transcrit est notée dans chaque appel
+          versionTranscription: diagnostic && diagnostic.appels && diagnostic.appels[0] ? (diagnostic.appels[0].versionAppli || 'antérieure à 14 quater') : null,
           exporteLe: new Date().toISOString(),
           navigateur: navigator.userAgent,
           entree: {
@@ -4713,10 +4734,43 @@
 
     recupererFichierPartage();
 
+    document.getElementById('version-appli').textContent = 'Version ' + VERSION_APPLI;
+
+    // ---------- Nouvelle version disponible ----------
+    // Une page déjà ouverte garde son ancien code même après une mise en ligne. Quand le nouveau service worker
+    // prend la main (il le fait tout de suite), on propose de recharger. Jamais de rechargement automatique :
+    // il pourrait couper un enregistrement ou une transcription.
+    var bandeauMiseAJour = document.getElementById('bandeau-mise-a-jour');
+    var DELAI_VERIFICATION_MISE_A_JOUR = 30 * 60 * 1000; // ms : vérification régulière quand l'appli reste ouverte
+
+    function travailEnCours() {
+      return !!((enregistreurAudio && enregistreurAudio.state !== 'inactive') || enPreparation || enFinalisation || pauseEnCours ||
+        transcriptionEnCours || transcriptionImportEnCours || transcriptionHistoriqueEnCours ||
+        cadreResumeEnregistrement.enCours() || cadreResumeImport.enCours() || cadreResumeHistorique.enCours());
+    }
+
+    bandeauMiseAJour.addEventListener('click', function () {
+      if (travailEnCours() && !window.confirm('Un enregistrement, une transcription ou un résumé est en cours : recharger maintenant l\'interrompra. Recharger quand même ?')) return;
+      location.reload();
+    });
+
     // Copie de l'appli sur le téléphone, pour qu'elle s'ouvre sans réseau.
     if ('serviceWorker' in navigator) {
+      var avaitDejaUnServiceWorker = !!navigator.serviceWorker.controller; // faux à la toute première visite
+      navigator.serviceWorker.addEventListener('controllerchange', function () {
+        if (avaitDejaUnServiceWorker) {
+          bandeauMiseAJour.hidden = false;
+          document.body.classList.add('avec-bandeau-mise-a-jour'); // le bas de l'écran reste visible au-dessus du bandeau
+        }
+        avaitDejaUnServiceWorker = true;
+      });
       window.addEventListener('load', function () {
-        navigator.serviceWorker.register('service-worker.js').catch(function () {});
+        navigator.serviceWorker.register('service-worker.js').then(function (inscription) {
+          var verifier = function () { inscription.update().catch(function () {}); };
+          // Le navigateur ne cherche une mise à jour qu'à l'ouverture : on vérifie aussi au retour dans l'appli.
+          document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') verifier(); });
+          setInterval(verifier, DELAI_VERIFICATION_MISE_A_JOUR);
+        }).catch(function () {});
       });
     }
   </script>

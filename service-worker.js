@@ -5,7 +5,7 @@
 // Les appels à Groq (autre site) ne passent jamais par ici.
 // Il reçoit aussi les fichiers partagés depuis une autre appli (« Partager vers Transcripteur », Android).
 
-var VERSION_CACHE = 'transcripteur-v11';
+var VERSION_CACHE = 'transcripteur-v12'; // même numéro que VERSION_APPLI dans index.html
 var CACHE_PARTAGE = 'transcripteur-partage';                  // le fichier partagé en attente (jamais effacé par une mise à jour)
 var CACHE_DICTIONNAIRE_WHISPER = 'transcripteur-dictionnaire-whisper'; // géré par l'appli elle-même (jamais effacé par une mise à jour)
 var ADRESSE_FICHIER_PARTAGE = './fichier-partage-en-attente';
