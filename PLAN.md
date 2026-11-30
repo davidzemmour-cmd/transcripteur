@@ -39,6 +39,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 quater | Numéro de version en bas de Réglages et dans l'export de diagnostic ; bandeau « Nouvelle version disponible : toucher pour recharger » (confirmation si un travail est en cours) |
 | 14 quinquies | Passages perdus par Groq retranscrits par extraits de 30 à 60 s (trou, phrase encore abîmée, phrase pauvre en jetons) ; repère « [… passage non transcrit …] » ; testée en réel sur le débat radio : réponse de Prasant et minute sur le Hamas récupérées, transcription complète en 35 s environ. Détails ci-dessous |
 | 14 sexies | Doublons aux jointures retirés (mots de l'extrait qui répètent les phrases voisines), génériques retirés avant la mesure, critère « peu de texte » revu (fausse alerte de 9:32 supprimée) ; testée en réel (export de 20 h 37) |
+| 14 septies | Phrase d'extrait à cheval sur la fin du trou gardée (chevauchement et continuité), répétitions retirées sans tenir compte des élisions, phrases insérées groupées à la place du trou ; transcription validée sur le débat radio |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -110,9 +111,7 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
 - Reste : un mot répété par Groq à l'intérieur même d'un extrait (« par le Hamas. On / On n'en parle jamais ») n'est pas traité ; ce n'est pas une jointure.
 - Version 14 sexies (v14).
 
-## Étapes à venir
-
-### 14 septies — Phrase d'extrait à cheval sur la fin du trou — **pull request en cours**
+### Correctifs de l'étape 14 septies
 Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyait mon père, de ce en quoi croyait mon épouse Valérie, militante sioniste et socialiste, elle aussi décédée. » avait disparu. L'extrait de 2:45 l'avait bien rendue, mais il avait été compté à 0 jeton/s et refusé.
 - **Cause** : le trou finissait à 3:06,1, où Groq place « Le livre que j'ai fait… » dans la réponse du morceau. Dans l'extrait, la phrase va de 3:04,7 à 3:09,2 : son milieu (3:07) tombait après le trou, et elle était écartée. La fin, « socialiste, elle aussi décédée. » (3:09,2 à 3:10,7), ne touchait même plus le trou. Les minutages de l'extrait et du morceau diffèrent ici d'environ 4 s.
 - **Correctif** :
@@ -122,17 +121,44 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 - **Test** : en rejouant les exports de 20 h 00 et de 20 h 37 (vraies réponses de Groq, morceaux et extraits), la phrase revient dans les deux, à sa place, une seule fois. Aucune répétition aux jointures : « Réplique le 7 octobre », « aussi décédé(e) », « des droits », « Et vous, Mickaël » une seule fois chacun. Prasant et le Hamas sont toujours récupérés. La détection sur les 5 exports et les tests de 14 quinquies (parcours complet, règle des trous) sont inchangés.
 - Version 14 septies (v15).
 
-### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
-Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.
-- Troisième canevas par défaut, « Débat / émission » : Sujet ; Intervenants (s'ils sont nommés) ; Position de chaque intervenant ; Points d'accord ; Points de désaccord ; Faits et chiffres cités (avec qui les cite) ; À retenir.
-- Attribution seulement si le nom est dit, par exemple quand l'animateur donne la parole. Sinon, « un intervenant ».
-- Ce canevas ne contient ni « Décisions et actions » ni « responsable » ; chaque affirmation ou chiffre est rapporté « selon X ».
+## Étapes à venir
+
+### 15 — Canevas de résumé — **pull request en cours**
+**Écrans :**
+- **Réglages → « Canevas de résumé »** : liste des canevas, « Créer un canevas », « Modifier ». « Supprimer » pour un canevas créé ; « Revenir à la version d'origine » pour un canevas fourni modifié. Un canevas = un nom, des rubriques (une par ligne, « Titre : ce qu'elle contient ») et des consignes particulières. Tout est gardé sur le téléphone.
+- **Au moment du résumé** (Enregistrer, Importer, détail de l'Historique) : liste « Laisser l'IA résumer librement » ou un canevas, juste au-dessus de « 📝 Résumer ». Le dernier choix est mémorisé et repris dans les trois écrans. Si le résumé affiché a été fait avec un autre canevas, le bouton devient « 📝 Résumer avec ce canevas ». La ligne d'informations du résumé indique « Canevas : … » ou « Résumé libre ».
+- **Export de diagnostic** : résumé, tranches, canevas utilisé (copie complète et version).
+
+**Canevas fournis** (modifiables) :
+- **Réunion** : Objet ; Participants ; Points abordés ; Décisions ; Actions ; Recommandations et propositions ; Points en suspens.
+- **Conférence** : Sujet ; Orateur ; Thèses principales ; Arguments et exemples ; Faits et chiffres cités ; Recommandations ; Questions du public (réellement posées) ; À retenir.
+- **Débat / émission** : Sujet ; Intervenants (s'ils sont nommés, animateur compris) ; Position de chaque intervenant, animateur compris (ses opinions, distinguées de ses questions) ; Points d'accord ; Points de désaccord ; Faits et chiffres cités (qui les cite, à quoi ils se rapportent) ; À retenir. Pas de « Décisions et actions » ni de « responsable » ; tout est rapporté « selon X ».
+
+**Résumé long** : le canevas s'applique aux notes de chaque tranche (rubriques du canevas, chaque point avec sa minute et son auteur) et à la synthèse finale (structure du canevas). La reprise après interruption n'est possible qu'avec le même canevas dans la même version ; sinon tout est refait. « Laisser l'IA résumer librement » garde la structure générale d'avant (vue d'ensemble, points clés…).
+
+**Repères techniques** : chacun (« [… pause …] », « [… sans son …] », « [… passage non transcrit …] ») est remplacé par « [...] » dans le texte envoyé au modèle, avec la consigne : « [...] marque un passage manquant ; n'en rien déduire, et après [...], ne pas prolonger l'attribution du propos précédent sans nouveau nom annoncé. »
+
+**Consignes communes à tous les canevas** (et au résumé libre) :
 - **Chiffres** (consigne pour tous les canevas) : un chiffre n'est jamais séparé de ce à quoi il se rapporte (lieu, événement, date, source). Il est rapporté dans la même phrase que son objet et n'est jamais rattaché à un autre sujet, en particulier lors de la fusion des résumés intermédiaires. Erreur constatée sur le débat radio : « 10 000 morts civils » attribués aux attentats de Paris au lieu de Mossoul.
 - **Attribution** : ne jamais attribuer à quelqu'un une phrase où il est seulement nommé, interpellé ou cité par un autre. « Claude a raison, il faut… » est dit par l'animateur (ou un autre intervenant), pas par Claude.
 - **Conditions** : ne jamais inverser une condition ni un lien logique. « Je juge bon si X » ne veut pas dire « X dépend de mon jugement ».
 - **Noms mal orthographiés** : une variante d'orthographe d'un intervenant (« Prasant » / « Prasent », « Ascolovitch » / « Askolovitch » / « Escolovitch ») désigne la même personne, jamais une personne nouvelle. En cas de doute, garder l'orthographe la plus fréquente.
 - **Questions ouvertes** : seulement des questions réellement posées dans le débat, et restées sans réponse. Jamais une question reformulée ou déduite par le résumé.
 - **Nom annoncé par l'animateur** : quand l'animateur annonce qui parle (« Michael Prasant, votre réaction ? »), le résumé attribue le propos à cette personne, jusqu'au prochain changement d'orateur annoncé. Consigne à écrire de façon explicite et positive, et à garder dans les résumés intermédiaires (« selon Michael Prasant… ») pour qu'elle survive à la fusion.
+- **Réplique qui contredit** : une réplique qui contredit clairement la phrase précédente (« Non, non… ») vient probablement d'un autre intervenant : écrire « un intervenant » plutôt que prolonger l'attribution.
+
+**Coût** : environ 32 000 jetons du modèle de résumé pour le débat de 51 min (5 tranches et 1 synthèse), soit environ 8 % de plus qu'avant. Changer de canevas oblige à refaire tout le résumé.
+
+**Tests automatiques** (Chromium, fausse API de résumé, texte du débat de 51 min tel que le donne la v15, avec en plus un repère « pause » et un repère « sans son ») : 42 vérifications.
+- Réglages : création, modification, suppression, retour à la version d'origine.
+- Choix mémorisé et repris dans les trois écrans.
+- 5 tranches et 1 synthèse avec les rubriques du canevas ; les 6 repères remplacés par « [...] », aucun repère d'origine envoyé.
+- Toutes les consignes présentes.
+- Résumé libre inchangé dans sa structure.
+- Reprise : avec le même canevas, les tranches sont gardées ; avec un autre canevas, tout est refait.
+- Résumé simple ; export de diagnostic.
+
+**Test réel** : sur le téléphone, débat de 51 min, canevas « Débat / émission », puis export de diagnostic.
 
 ### 15 ter — Noms et mots à reconnaître
 Champ « Noms et mots à reconnaître » dans Réglages (noms propres, sigles, termes techniques), envoyé à Whisper comme indice dans le `prompt`.
