@@ -147,6 +147,8 @@
     .texte-transcription:empty + .actions-transcription { display: none; }
     .actions-transcription { flex-wrap: wrap; }
     .actions-transcription [data-action="resumer"] { flex-basis: 100%; }
+    .zone-resume .choix-canevas { display: block; width: 100%; margin-top: 12px; }
+    .choix-canevas[hidden] { display: none; }
     .choix-canevas {
       flex-basis: 100%; min-width: 0; font: inherit; font-size: 16px; padding: 10px;
       border: 1px solid var(--couleur-bordure); background: var(--couleur-carte); color: var(--couleur-texte);
@@ -342,6 +344,7 @@
             <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
           </div>
           <details id="tranches-resume" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume" class="texte-tranches"></div></details>
+          <select class="choix-canevas" data-choix-canevas aria-label="Canevas du résumé" hidden></select>
           <button type="button" id="bouton-refaire-resume" class="bouton-secondaire" hidden>Refaire le résumé</button>
         </div>
       </div>
@@ -385,6 +388,7 @@
             <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
           </div>
           <details id="tranches-resume-import" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume-import" class="texte-tranches"></div></details>
+          <select class="choix-canevas" data-choix-canevas aria-label="Canevas du résumé" hidden></select>
           <button type="button" id="bouton-refaire-resume-import" class="bouton-secondaire" hidden>Refaire le résumé</button>
         </div>
       </div>
@@ -439,6 +443,7 @@
               <button type="button" class="bouton-secondaire" data-action="telecharger">Télécharger .txt</button>
             </div>
             <details id="tranches-resume-historique" class="tranches-resume" hidden><summary>Voir les résumés par tranche</summary><div id="texte-tranches-resume-historique" class="texte-tranches"></div></details>
+            <select class="choix-canevas" data-choix-canevas aria-label="Canevas du résumé" hidden></select>
             <button type="button" id="bouton-refaire-resume-historique" class="bouton-secondaire" hidden>Refaire le résumé</button>
           </div>
           <details id="donnees-brutes-historique" class="tranches-resume" hidden>
@@ -539,7 +544,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15 (v16)';
+    var VERSION_APPLI = '15.1 (v17)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -551,6 +556,70 @@
         bouton.classList.toggle('actif', bouton.dataset.ecran === nomEcran);
       });
       if (nomEcran === 'historique') { fermerDetailHistorique(); afficherHistorique(); }
+      ecranActuel = nomEcran;
+      if (!restaurationEnCours) window.scrollTo(0, 0);
+      noterPosition();
+    }
+
+    // ---------- Retour dans l'appli : même écran, même entrée, même position ----------
+    // Android peut fermer la page quand l'appli est en arrière-plan ; elle se recharge alors au retour.
+    // L'écran affiché, l'entrée ouverte dans l'historique et la position de défilement sont notés à chaque
+    // changement, puis rétablis au rechargement (s'ils datent de moins de 24 h).
+    var NOM_STOCKAGE_POSITION = 'transcripteur_position';
+    var DUREE_MAX_RESTAURATION = 24 * 60 * 60 * 1000;
+    var ecranActuel = 'enregistrer';
+    var restaurationEnCours = false;
+    var positionPrete = false;   // rien n'est noté avant la restauration (sinon l'écran de départ écraserait la position)
+    var minuteurPosition = null;
+
+    function noterPosition() {
+      if (restaurationEnCours || !positionPrete) return;
+      var detail = document.getElementById('vue-detail-historique');
+      var position = {
+        ecran: ecranActuel,
+        entree: ecranActuel === 'historique' && detail && !detail.hidden && typeof entreeDetail !== 'undefined' && entreeDetail ? entreeDetail.id : null,
+        defilement: Math.round(window.scrollY),
+        date: Date.now()
+      };
+      try { localStorage.setItem(NOM_STOCKAGE_POSITION, JSON.stringify(position)); } catch (e) {}
+    }
+
+    window.addEventListener('scroll', function () {
+      clearTimeout(minuteurPosition);
+      minuteurPosition = setTimeout(noterPosition, 300);
+    }, { passive: true });
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'hidden') noterPosition(); });
+    window.addEventListener('pagehide', noterPosition);
+
+    function lirePositionNotee() {
+      try {
+        var position = JSON.parse(localStorage.getItem(NOM_STOCKAGE_POSITION) || 'null');
+        if (position && Date.now() - position.date < DUREE_MAX_RESTAURATION) return position;
+      } catch (e) {}
+      return null;
+    }
+
+    // Rétablit la position après le chargement de la page (appelée à la fin du script).
+    function restaurerPosition() {
+      var position = lirePositionNotee();
+      positionPrete = true;
+      if (!position || ['enregistrer', 'importer', 'historique', 'reglages'].indexOf(position.ecran) === -1) return;
+      if (/[?&]partage=/.test(location.search)) return; // un fichier partagé ouvre l'écran Importer
+      restaurationEnCours = true;
+      afficherEcran(position.ecran);
+      var attente = position.ecran === 'historique' && position.entree
+        ? ouvrirDetailHistorique(position.entree)
+        : (position.ecran === 'historique' ? afficherHistorique() : Promise.resolve());
+      Promise.resolve(attente).catch(function () {}).then(function () {
+        // Deux images plus tard, le temps que le texte soit mis en page.
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            window.scrollTo(0, position.defilement || 0);
+            restaurationEnCours = false;
+            noterPosition();
+          });
+        });
+      });
     }
 
     document.querySelectorAll('nav button').forEach(function (bouton) {
@@ -4198,6 +4267,8 @@
       var boutonRefaire = document.getElementById('bouton-refaire-resume' + s);
       var boutonResumer = document.querySelector('#actions-transcription' + s + ' [data-action="resumer"]');
       var choixCanevas = document.querySelector('#actions-transcription' + s + ' [data-choix-canevas]');
+      // La même liste au-dessus de « Refaire le résumé » (le choix est synchronisé entre toutes les listes).
+      var choixCanevasRefaire = zone.querySelector('[data-choix-canevas]');
       var enCours = false;
       var resumeAffiche = null;
       var etatLong = null;   // résumé long interrompu, gardé en mémoire pour la reprise
@@ -4210,6 +4281,7 @@
         boutonResumer.disabled = !actifs;
         boutonRefaire.disabled = !actifs;
         choixCanevas.disabled = !actifs;
+        choixCanevasRefaire.disabled = !actifs;
       }
 
       // Clé du choix d'un résumé affiché (« libre », ou id du canevas) ; undefined pour un résumé d'avant l'étape 15.
@@ -4224,8 +4296,12 @@
       }
 
       function majBoutonResumer() {
+        choixCanevasRefaire.hidden = boutonRefaire.hidden;
         if (enCours) return;
         boutonResumer.textContent = !resumeAffiche ? '📝 Résumer' : (autreCanevasChoisi() ? '📝 Résumer avec ce canevas' : '📝 Voir le résumé ↓');
+        if (resumeAffiche && boutonRefaire.dataset.mode === 'refaire') {
+          boutonRefaire.textContent = autreCanevasChoisi() ? 'Refaire le résumé avec ce canevas' : 'Refaire le résumé';
+        }
       }
 
       function afficher(resume) {
@@ -4366,6 +4442,7 @@
           afficherMessageDans(message, texteErreur, 'erreur');
           afficher(precedent);
           boutonRefaire.hidden = false;
+          choixCanevasRefaire.hidden = false;
           if (faits) {
             boutonRefaire.textContent = 'Reprendre le résumé';
             boutonRefaire.dataset.mode = 'reprendre';
@@ -4378,6 +4455,7 @@
 
       boutonResumer.addEventListener('click', function () { lancer(autreCanevasChoisi() ? 'refaire' : 'premier'); });
       choixCanevas.addEventListener('change', majBoutonResumer);
+      choixCanevasRefaire.addEventListener('change', majBoutonResumer);
       boutonRefaire.addEventListener('click', function () { lancer(boutonRefaire.dataset.mode || 'refaire'); });
 
       return {
@@ -4904,8 +4982,13 @@
     function afficherHistorique() {
       estimerEspace();
       return lireHistorique().then(function (entrees) {
-        listeHistorique.textContent = '';
-        entrees.forEach(function (entree) { listeHistorique.appendChild(creerCarteHistorique(entree)); });
+        // Reconstruite à part puis remplacée d'un coup, et la position de défilement est remise :
+        // un rafraîchissement (entrée mise à jour en arrière-plan) ne fait pas remonter la liste.
+        var position = window.scrollY;
+        var nouvelle = document.createDocumentFragment();
+        entrees.forEach(function (entree) { nouvelle.appendChild(creerCarteHistorique(entree)); });
+        listeHistorique.replaceChildren(nouvelle);
+        if (window.scrollY !== position) window.scrollTo(0, position);
         historiqueVide.hidden = entrees.length > 0;
         boutonExporterHistorique.disabled = entrees.length === 0;
         boutonModeSelection.disabled = entrees.length === 0;
@@ -4919,7 +5002,9 @@
     function rafraichirHistoriqueSiVisible(id) {
       if (!document.getElementById('ecran-historique').classList.contains('actif')) return;
       if (!vueDetailHistorique.hidden) {
-        if (entreeDetail && entreeDetail.id === id && !transcriptionHistoriqueEnCours) ouvrirDetailHistorique(id);
+        // Pas pendant un résumé en cours : seul son état d'avancement change (à chaque tranche), et une relecture
+        // qui se terminerait après la fin du résumé réafficherait l'entrée sans lui.
+        if (entreeDetail && entreeDetail.id === id && !transcriptionHistoriqueEnCours && !cadreResumeHistorique.enCours()) ouvrirDetailHistorique(id);
         return;
       }
       afficherHistorique();
@@ -5023,7 +5108,10 @@
         annulerConfirmation(boutonSupprimerAudioHistorique);
         annulerConfirmation(boutonSupprimerEntreeHistorique);
         boutonSupprimerAudioHistorique.disabled = !entree.texte; // sans texte, l'audio est tout ce qui reste
-        window.scrollTo(0, 0);
+        // En haut seulement à l'ouverture d'une autre entrée : un simple rafraîchissement de la même entrée
+        // (par exemple à chaque tranche d'un résumé long) garde la position de lecture.
+        if (!memeEntree) window.scrollTo(0, 0);
+        noterPosition();
 
         if (!entree.aAudio) {
           viderLecteurHistorique();
@@ -5059,6 +5147,7 @@
       viderLecteurHistorique();
       vueDetailHistorique.hidden = true;
       vueListeHistorique.hidden = false;
+      noterPosition();
     }
 
     document.getElementById('bouton-retour-historique').addEventListener('click', function () {
@@ -5557,6 +5646,8 @@
 
     document.getElementById('version-appli').textContent = 'Version ' + VERSION_APPLI;
 
+    restaurerPosition();
+
     // ---------- Nouvelle version disponible ----------
     // Une page déjà ouverte garde son ancien code même après une mise en ligne. Quand le nouveau service worker
     // prend la main (il le fait tout de suite), on propose de recharger. Jamais de rechargement automatique :
@@ -5587,7 +5678,7 @@
       });
       window.addEventListener('load', function () {
         navigator.serviceWorker.register('service-worker.js').then(function (inscription) {
-          var verifier = function () { inscription.update().catch(function () {}); };
+          var verifier = function () { if (inscription) inscription.update().catch(function () {}); };
           // Le navigateur ne cherche une mise à jour qu'à l'ouverture : on vérifie aussi au retour dans l'appli.
           document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') verifier(); });
           setInterval(verifier, DELAI_VERIFICATION_MISE_A_JOUR);
