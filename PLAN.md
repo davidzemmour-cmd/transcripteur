@@ -36,6 +36,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 | Résumé des longues réunions et des conférences (testé sur un débat radio de 51 min) |
 | 14 bis | Données brutes de Groq gardées et exportables (diagnostic), détection et alerte des passages abîmés, contexte jamais abîmé, génériques abîmés filtrés ; consignes de résumé corrigées (attribution, « selon X », propositions, « responsable non précisé » réservé aux actions, 5 questions ouvertes au plus) |
 | 14 ter | Phrases abîmées par Groq reconstituées à partir de leurs jetons (dictionnaire de Whisper dans le dépôt), nouvel essai supprimé ; voir « Défaut de Groq » ci-dessous |
+| 14 quater | Numéro de version en bas de Réglages et dans l'export de diagnostic ; bandeau « Nouvelle version disponible : toucher pour recharger » (confirmation si un travail est en cours) |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -57,12 +58,24 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 
 ## Étapes à venir
 
-### 14 quater — Numéro de version et mise à jour — **pull request en cours**
-Origine : après la fusion de 14 ter, le débat radio a été retranscrit avec l'ancienne version. La transcription a commencé 26 s après la fusion, avant la mise en ligne, et une page déjà ouverte garde son ancien code.
-- Numéro de version en bas de Réglages (« Version 14 quater (v12) »).
-- Même numéro dans l'export de diagnostic : `versionAppli` (version qui exporte), `versionTranscription` (version qui a transcrit) et, dans chaque appel à Groq, `versionAppli`.
-- Bandeau « Nouvelle version disponible : toucher pour recharger » quand un nouveau service worker prend la main alors que l'appli est ouverte. Jamais de rechargement automatique ; si un enregistrement, une transcription ou un résumé est en cours, une confirmation est demandée. L'appli cherche une mise à jour à chaque retour au premier plan et toutes les 30 min.
-- Limite : le bandeau n'apparaîtra qu'à partir de la mise à jour suivante (les versions v11 et antérieures n'ont pas ce code). Pour passer à v12, fermer l'appli et la rouvrir.
+### 14 quinquies — Retranscrire les passages perdus — **proposée, non commencée**
+Constat (débat radio retranscrit avec 14 ter) : la reconstitution répare presque tous les passages abîmés, mais Groq perd parfois du texte, et pas seulement des accents. Deux cas :
+- après « Et vous, Mickaël Prasant ? », sa réponse sur le rabbin au bulldozer a disparu. Elle était bien présente, en phrases saines, dans la transcription précédente : le défaut ne tombe pas toujours sur les mêmes phrases ;
+- de 31 min 10 à 32 min 20 de l'enregistrement (morceau 4, de 2 min 09 à 3 min 19 du morceau) : environ 1 min sur la stratégie du Hamas manque. Dans l'export, ce passage tient en 40 s avec seulement 45 jetons, puis 30 s réduites à « ... » (3 jetons). Une parole normale produit environ 5 jetons par seconde (95 % des phrases dépassent 2,7). Le texte manque donc aussi dans les jetons : la reconstitution ne peut pas le retrouver.
+
+Proposition : retranscrire seulement l'extrait concerné, assez court pour que Groq ne le coupe pas de son côté (ses coupures tombent toutes les 2 min 24 environ sur un morceau de 10 min).
+- **Passages suspects**, d'après les minutages des phrases :
+  - phrase encore signalée après reconstitution (plus de 2 mots absents des jetons) ;
+  - phrase d'au moins 10 s avec moins de 2 jetons par seconde (« ... » compris ; aujourd'hui ces « ... » sont retirés sans rien dire).
+- **Extrait** : du début à la fin du passage suspect, plus 3 s de marge de chaque côté, et au moins 30 s. Les passages suspects voisins sont réunis. Au-delà de 60 s, l'extrait est coupé en plusieurs, si possible dans un silence (comme le découpage actuel). Le son est pris dans le morceau déjà préparé : échantillons décodés, ou trames MP4/M4A ; un petit fichier envoyé en entier doit d'abord être décodé.
+- **Envoi** : sans contexte, une seule fois par extrait, avec la même reconstitution par les jetons que pour un morceau.
+- **Remplacement** : les phrases du morceau dont le milieu tombe dans le passage suspect sont remplacées par les phrases de l'extrait, recalées dans le temps, dont le milieu tombe aussi dans le passage suspect (les marges ne servent qu'au contexte sonore). Si l'extrait ne donne rien de mieux (moins de texte, ou encore abîmé), le passage d'origine est gardé et signalé par l'alerte.
+- **Diagnostic** : chaque extrait est un appel à part dans l'export (début, fin, raison, réponse brute).
+- **Coût en quota** (compte gratuit de Groq ; limites à revérifier dans la console Groq : environ 7 200 s de son par heure et 28 800 s par jour, 20 requêtes par minute, au moins 10 s facturées par requête) :
+  - sur ce débat de 51 min, les critères ci-dessus retiennent 6 passages, environ 3 min 15 de son en tout. Avec les marges et le minimum de 30 s, il faut compter 4 à 5 min de son supplémentaires, soit **+8 à 10 % du quota du débat**, et 6 à 8 requêtes de plus ;
+  - à comparer avec le nouvel essai de 14 bis, qui coûtait jusqu'à +100 % et a déclenché des refus de quota ;
+  - un seul essai par extrait, jamais de boucle. Si le quota est atteint, on garde le texte d'origine et on signale le passage.
+- **À vérifier au premier test réel** : un extrait de 30 à 60 s est-il bien rendu sans coupure ni phrase fusionnée par Groq ? Le passage du Hamas réapparaît-il ? Une partie des « ... » peut être de vrais silences ou de la musique de générique ; leur extrait ne coûte alors que quelques secondes de quota, pour rien.
 
 
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
@@ -71,6 +84,10 @@ Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistremen
 - Attribution seulement si le nom est dit, par exemple quand l'animateur donne la parole. Sinon, « un intervenant ».
 - Ce canevas ne contient ni « Décisions et actions » ni « responsable » ; chaque affirmation ou chiffre est rapporté « selon X ».
 - **Chiffres** (consigne pour tous les canevas) : un chiffre n'est jamais séparé de ce à quoi il se rapporte (lieu, événement, date, source). Il est rapporté dans la même phrase que son objet et n'est jamais rattaché à un autre sujet, en particulier lors de la fusion des résumés intermédiaires. Erreur constatée sur le débat radio : « 10 000 morts civils » attribués aux attentats de Paris au lieu de Mossoul.
+- **Attribution** : ne jamais attribuer à quelqu'un une phrase où il est seulement nommé, interpellé ou cité par un autre. « Claude a raison, il faut… » est dit par l'animateur (ou un autre intervenant), pas par Claude.
+- **Conditions** : ne jamais inverser une condition ni un lien logique. « Je juge bon si X » ne veut pas dire « X dépend de mon jugement ».
+- **Noms mal orthographiés** : une variante d'orthographe d'un intervenant (« Prasant » / « Prasent », « Ascolovitch » / « Askolovitch » / « Escolovitch ») désigne la même personne, jamais une personne nouvelle. En cas de doute, garder l'orthographe la plus fréquente.
+- **Questions ouvertes** : seulement des questions réellement posées dans le débat, et restées sans réponse. Jamais une question reformulée ou déduite par le résumé.
 - **Nom annoncé par l'animateur** : quand l'animateur annonce qui parle (« Michael Prasant, votre réaction ? »), le résumé attribue le propos à cette personne, jusqu'au prochain changement d'orateur annoncé. Consigne à écrire de façon explicite et positive, et à garder dans les résumés intermédiaires (« selon Michael Prasant… ») pour qu'elle survive à la fusion.
 
 ### 15 ter — Noms et mots à reconnaître
