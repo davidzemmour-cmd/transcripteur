@@ -41,6 +41,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 sexies | Doublons aux jointures retirés (mots de l'extrait qui répètent les phrases voisines), génériques retirés avant la mesure, critère « peu de texte » revu (fausse alerte de 9:32 supprimée) ; testée en réel (export de 20 h 37) |
 | 14 septies | Phrase d'extrait à cheval sur la fin du trou gardée (chevauchement et continuité), répétitions retirées sans tenir compte des élisions, phrases insérées groupées à la place du trou ; transcription validée sur le débat radio |
 | 15 | Canevas de résumé (Réunion, Conférence, Débat / émission, et canevas créés) dans Réglages ; choix au moment du résumé ; appliqués au résumé long ; repères remplacés par « [...] » ; résumé et canevas dans l'export de diagnostic |
+| 15.1 | Liste de canevas au-dessus de « Refaire le résumé » ; plus de retour en haut à chaque tranche d'un résumé long ; écran, entrée et position rétablis si Android recharge la page |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -161,21 +162,62 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.1 — Correctifs après le test de l'étape 15 sur le téléphone — **pull request en cours**
-- **Pas de choix de canevas pour refaire un résumé** : la liste n'était qu'au-dessus de « 📝 Résumer », tout en haut, après la transcription. Pour une entrée qui a déjà un résumé, seul « Refaire le résumé » était à portée.
-  - La même liste apparaît maintenant au-dessus de « Refaire le résumé », dans les trois écrans. Elle est synchronisée avec les autres et mémorisée.
-  - « Refaire le résumé » utilise le canevas choisi. Si ce n'est pas celui du résumé affiché, le bouton devient « Refaire le résumé avec ce canevas ».
-- **Retour en haut de l'écran au retour dans l'appli** :
-  - **Cause trouvée** : pendant un résumé long, l'avancement est enregistré après chaque tranche, puis le résumé final. Chaque enregistrement rafraîchissait l'entrée ouverte, et ce rafraîchissement remontait la page en haut (`window.scrollTo(0, 0)`), même quand l'appli était en arrière-plan.
-  - **Correctifs** :
-    - la page ne remonte en haut qu'à l'ouverture d'une autre entrée ;
-    - l'entrée ouverte n'est plus rafraîchie pendant un résumé en cours. Cela corrige aussi une course rare qui pouvait effacer de l'écran un résumé qui venait d'être fini ;
-    - la liste de l'historique garde sa position quand elle est redessinée.
-  - **Si Android ferme la page en arrière-plan** (elle se recharge au retour) : l'écran, l'entrée ouverte et la position de défilement sont notés à chaque changement, puis rétablis au rechargement (s'ils datent de moins de 24 h ; pas lors d'un partage de fichier).
-- **Tests** (Chromium, écran de téléphone, débat de 51 min) :
-  - le même scénario échoue sur la v16 (pas de liste au-dessus de « Refaire », page remontée de 6 000 à 0 pendant le résumé, retour sur Enregistrer après rechargement) et réussit sur la v17 ;
-  - les 42 vérifications de l'étape 15 passent toujours (8 essais sur 8).
-- Version 15.1 (v17).
+### 15.2 — Qui parle : intervenants et tours de parole — **pull request en cours**
+**Constat** (test réel du canevas Débat / émission, export v17) : la forme est bonne, mais le fond est faux, car le modèle ne sait pas qui parle.
+- 10 intervenants au lieu de 3, avec des variantes d'orthographe.
+- L'animateur est classé « sans prise de parole ».
+- Deux invités sont fusionnés, et des chiffres dits par l'animateur sont attribués à un invité.
+- Mossoul est encore rattaché aux attentats de Paris.
+- La synthèse s'arrête au milieu d'un chiffre.
+
+**Cause de la synthèse coupée** (confirmée avec l'export) : 6 819 caractères, environ 1 950 jetons de texte, pour une limite de réponse de 2 000 jetons, réflexion comprise. Le modèle a aussi ignoré les longueurs demandées : 1 106 mots pour la synthèse, 384 à 521 par tranche. De plus, Groq compte le texte envoyé plus la limite de réponse demandée dans ses 8 000 jetons par minute : relever la limite ne suffisait donc pas.
+
+**Fait :**
+- **Champ « Intervenants »** (facultatif, « Nom : rôle », un par ligne), sous chaque liste de canevas (au-dessus de « Résumer » et de « Refaire le résumé »). Il est gardé avec l'entrée. Le résumé n'utilise que ces noms ; tout autre nom est une personne citée. Rappel si « Débat / émission » est choisi avec une liste vide : « Pour un débat, indique les intervenants : le résumé sera bien plus fiable. »
+- **Passe « tours de parole »**, seulement si la liste est remplie :
+  - le texte est découpé en phrases numérotées ; le modèle ne renvoie que les plages « début-fin : Nom » ;
+  - un appel par partie d'environ 11 000 caractères, chaque partie recevant le dernier orateur de la précédente ;
+  - indices : « X, votre réaction ? » = X va parler ; « vous avez raison, Alain » = ce n'est pas Alain ; un nom cité dans un argument n'est pas l'orateur ; « Non, non… » = changement probable ; après « [...] », pas de prolongation ;
+  - une phrase à cheval va à celui qui en dit la plus grande partie, sans perdre le changement d'orateur suivant ;
+  - tout nom hors liste devient « inconnu » ; une variante d'un nom de la liste y est ramenée ; une phrase oubliée par le modèle garde l'orateur d'avant (comptée dans le diagnostic) ;
+  - le texte est réécrit en répliques étiquetées (« Nom (rôle) : … », « Inconnu : … »), et les tranches sont coupées entre deux répliques ;
+  - les tours sont gardés avec l'entrée et réutilisés pour un autre canevas, tant que le texte et la liste ne changent pas ;
+  - bloc « Voir les tours de parole ».
+- **Réflexion « moyenne »** pour les tours de parole et, avec le canevas Débat / émission, pour les tranches, les regroupements et la synthèse.
+- **Citation exacte des chiffres** : dans les notes, chaque chiffre est accompagné du passage exact entre guillemets (15 mots au plus), qui le suit jusqu'au résumé final.
+- **Synthèse jamais tronquée en silence** :
+  - limites de réponse portées à 3 000 jetons (tranches, tours) et 5 000 (résumé, synthèse), réduites pour que texte envoyé + limite restent sous 7 600 jetons par requête ;
+  - si l'entrée de la synthèse dépasse environ 4 600 jetons, les notes sont d'abord fusionnées en deux parties ;
+  - si Groq signale une réponse coupée (« length ») : un seul nouvel essai, réflexion basse et consigne plus courte ; encore coupée, avertissement « ⚠ Résumé incomplet » en tête du résumé.
+- **Export de diagnostic** : intervenants, statistiques des tours de parole, texte étiqueté, et pour chaque appel le rôle, le modèle, la réflexion, la limite, la raison de fin, les jetons utilisés, la réponse brute et la durée.
+- Version 15.2 (v18).
+
+**Coût et durée sur le débat de 51 min**, avec les limites du compte (relevé du 29/11 pour gpt-oss-120b : 30 requêtes/min, 1 000/jour, 8 000 jetons/min, 200 000 jetons/jour). Mesures sur le texte : 454 phrases, 5 parties de tours de parole, 6 tranches.
+
+| Étape | Appels | Jetons estimés |
+|---|---|---|
+| Tours de parole (environ 3 900 en entrée et 1 500 en sortie, réflexion comprise, par appel) | 5 | environ 27 000 |
+| Tranches (environ 4 200 en entrée et 1 500 en sortie, par appel) | 6 | environ 34 000 |
+| Deux regroupements et la synthèse | 3 | environ 15 000 |
+| **Premier résumé** | **14** | **environ 76 000** |
+| Résumé avec un autre canevas (tours réutilisés) | 9 | environ 49 000 |
+
+- **Durée** : chaque appel prend 5 000 à 7 000 jetons, soit à peu près un appel par minute avec la limite de 8 000 jetons/min. Il faut compter **13 à 15 min** pour un premier résumé, 9 à 10 min pour un suivant.
+- **Quota du jour** : 2 premiers résumés de débat (ou 4 résumés avec tours réutilisés).
+- Les requêtes par minute et par jour ne sont pas un frein.
+
+**Tests automatiques** (Chromium, fausse API, débat de 51 min) : 33 vérifications, plus les 42 de l'étape 15 et les 8 de l'étape 15.1.
+- Champ et rappel ; liste gardée et retrouvée après rechargement.
+- 5 parties de tours de parole avec la liste et le dernier orateur précédent.
+- Nom hors liste → « Inconnu » ; variante ramenée au nom de la liste ; phrases oubliées comptées.
+- Tranches coupées entre deux répliques ; aucune requête au-delà de 7 600 jetons.
+- Tours réutilisés avec un autre canevas, refaits si la liste change.
+- Synthèse coupée : nouvel essai réussi, ou avertissement.
+- Notes trop longues fusionnées en deux parties.
+- Liste vide : comportement d'avant.
+- Export complet.
+
+**Test réel** : sur le téléphone, avec la liste « Alain Finkielkraut : animateur / Claude Askolovitch : invité / Michaël Prazan : invité ».
 
 ### 15 ter — Noms et mots à reconnaître
 Champ « Noms et mots à reconnaître » dans Réglages (noms propres, sigles, termes techniques), envoyé à Whisper comme indice dans le `prompt`.
