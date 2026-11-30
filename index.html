@@ -499,7 +499,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '14 quinquies (v13)';
+    var VERSION_APPLI = '14 sexies (v14)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -1914,7 +1914,10 @@
     // Groq perd parfois du texte, et pas seulement des accents. D'après les minutages des phrases, trois cas :
     // - un trou sans texte (aucune phrase, ou seulement « ... » ou des génériques inventés) d'au moins 5 s ;
     // - une phrase encore signalée après reconstitution (plus de 2 mots absents de ses jetons) ;
-    // - une phrase d'au moins 10 s avec moins de 2 jetons par seconde (une parole normale en produit environ 5).
+    // - une phrase pauvre en jetons (une parole normale en produit environ 5 par seconde) : au moins 10 s à moins de
+    //   1,5 jeton par seconde, ou une phrase qui couvre toute une fenêtre de 30 s de Whisper à moins de 2 jetons par
+    //   seconde (signe que Whisper a sauté une partie de la fenêtre). Une phrase saine dite lentement (1,9 jeton/s
+    //   sur 12 s dans le débat radio) n'est plus signalée ; la perte de 19 min 56 (1,7 jeton/s sur 30 s) l'est toujours.
     // Pour chacun, seul un extrait de 30 à 60 s autour est renvoyé à Groq, sans contexte, une seule fois :
     // assez court pour que Groq ne le coupe pas de son côté. Le texte de l'extrait remplace le passage seulement
     // s'il fait mieux (voir extraitFaitMieux). Sinon le texte d'origine est gardé ; un passage resté sans texte
@@ -1922,7 +1925,9 @@
     // « [… passage non transcrit, 22:59 à 23:27 …] », et l'alerte le signale.
     var TROU_MIN_SECONDES = 5;
     var DUREE_MIN_PHRASE_PEU_DENSE = 10;      // s
-    var JETONS_PAR_SECONDE_MIN = 2;
+    var JETONS_PAR_SECONDE_MIN = 1.5;
+    var JETONS_PAR_SECONDE_MIN_FENETRE = 2;   // pour une phrase qui couvre toute une fenêtre de Whisper
+    var DUREE_FENETRE_WHISPER = 29.5;         // s : une fenêtre de Whisper fait 30 s
     var MARGE_EXTRAIT_SECONDES = 3;           // de chaque côté du passage, pour le contexte sonore
     var DUREE_MIN_EXTRAIT_SECONDES = 30;
     var DUREE_MAX_EXTRAIT_SECONDES = 60;      // au-delà, le passage est coupé en plusieurs extraits
@@ -1948,6 +1953,13 @@
       return estTexteAbime((segment.text || '').trim()) || segment.motsNonRetrouves > MOTS_NON_RETROUVES_MAX;
     }
 
+    function phrasePauvreEnJetons(segment) {
+      var duree = finSegment(segment) - debutSegment(segment);
+      if (duree < DUREE_MIN_PHRASE_PEU_DENSE) return false;
+      var densite = jetonsTexte(segment) / duree;
+      return densite < JETONS_PAR_SECONDE_MIN || (duree >= DUREE_FENETRE_WHISPER && densite < JETONS_PAR_SECONDE_MIN_FENETRE);
+    }
+
     // Passages suspects d'un morceau, en secondes depuis son début : [{ debut, fin, raisons }], dans l'ordre,
     // les passages voisins réunis. passagesMuetsRelatifs : passages sans son connus (micro coupé, pause),
     // jamais considérés comme perdus.
@@ -1960,7 +1972,7 @@
         if (debut - finPrecedente >= TROU_MIN_SECONDES) suspects.push({ debut: finPrecedente, fin: debut, raison: 'sans texte' });
         if (phraseEncoreSignalee(segment)) {
           suspects.push({ debut: debut, fin: fin, raison: 'phrase abîmée' });
-        } else if (fin - debut >= DUREE_MIN_PHRASE_PEU_DENSE && jetonsTexte(segment) / (fin - debut) < JETONS_PAR_SECONDE_MIN) {
+        } else if (phrasePauvreEnJetons(segment)) {
           suspects.push({ debut: debut, fin: fin, raison: 'peu de texte' });
         }
         finPrecedente = Math.max(finPrecedente, fin);
@@ -2025,6 +2037,90 @@
       return { jetonsParSeconde: Math.round(100 * jetons / Math.max(fin - debut, 1)) / 100, motsAbsents: absents };
     }
 
+    // ---- Doublons aux jointures ----
+    // Une phrase de l'extrait dont le milieu tombe dans le passage peut déborder sur la phrase d'origine voisine
+    // (« Réplique le 7 octobre… » de 0:26 à 0:42 pour un trou qui finit à 0:35) : ses premiers ou derniers mots
+    // répètent alors la fin de la phrase d'avant ou le début de la phrase d'après. On les retire de l'extrait.
+    function motsCompares(texte) {
+      return (texte || '').split(/\s+/).map(normaliserPhrase).filter(Boolean);
+    }
+
+    // Deux mots « pareils » : identiques, ou de même début sur au moins 4 lettres (décédée / décédé, Prasant / Prasent).
+    function motsPareils(x, y) {
+      if (!x || !y) return false;
+      if (x === y) return true;
+      if (x.length < 4 || y.length < 4) return false;
+      var n = 0;
+      while (n < x.length && n < y.length && x[n] === y[n]) n++;
+      return n >= 4;
+    }
+
+    function longueurSuiteCommune(a, b) {
+      var l = [];
+      for (var i = 0; i <= a.length; i++) l.push(new Array(b.length + 1).fill(0));
+      for (i = a.length - 1; i >= 0; i--) {
+        for (var j = b.length - 1; j >= 0; j--) {
+          l[i][j] = motsPareils(a[i], b[j]) ? l[i + 1][j + 1] + 1 : Math.max(l[i + 1][j], l[i][j + 1]);
+        }
+      }
+      return l[0][0];
+    }
+
+    // Nombre de mots de la fin de a qui répètent le début de b : au moins 2, et 3 mots sur 4 retrouvés dans l'ordre.
+    // Parmi les longueurs possibles, celle qui retrouve le plus de mots, et à égalité la plus courte (pour ne pas
+    // retirer un mot dit deux fois : « … de victimes. Victimes, ça ne donne pas des droits »).
+    function recouvrementFin(a, b) {
+      var meilleur = 0, meilleurCommun = 0;
+      for (var k = 2; k <= Math.min(a.length, b.length + 2, 60); k++) {
+        var fin = a.slice(-k), debut = b.slice(0, k + 2);
+        if (!(motsPareils(fin[0], debut[0]) || motsPareils(fin[0], debut[1]))) continue;
+        var commun = longueurSuiteCommune(fin, debut);
+        if (commun >= Math.max(2, Math.ceil(0.75 * k)) && commun > meilleurCommun) { meilleur = k; meilleurCommun = commun; }
+      }
+      return meilleur;
+    }
+
+    // Nombre de mots du début de a qui répètent la fin de b.
+    function recouvrementDebut(a, b) {
+      return recouvrementFin(a.slice().reverse(), b.slice().reverse());
+    }
+
+    // Retire n mots au début (depuisLaFin faux) ou à la fin (depuisLaFin vrai) d'une suite de phrases. Une phrase
+    // raccourcie perd ses jetons (ils ne correspondent plus) : son nombre de jetons est alors estimé d'après son texte.
+    function retirerMots(phrases, n, depuisLaFin) {
+      var liste = depuisLaFin ? phrases.slice().reverse() : phrases.slice();
+      var gardees = [];
+      liste.forEach(function (phrase) {
+        var mots = (phrase.text || '').trim().split(/\s+/).filter(Boolean);
+        if (n <= 0) { gardees.push(phrase); return; }
+        if (mots.length <= n) { n -= mots.length; return; }
+        var reste = depuisLaFin ? mots.slice(0, mots.length - n) : mots.slice(n);
+        n = 0;
+        gardees.push(Object.assign({}, phrase, { text: ' ' + reste.join(' '), tokens: undefined, motsNonRetrouves: 0 }));
+      });
+      return depuisLaFin ? gardees.reverse() : gardees;
+    }
+
+    // Phrases de l'extrait à insérer dans la partie : seulement les phrases utiles (sans « ... » ni génériques
+    // inventés) dont le milieu tombe dans la partie, sans les mots qui répètent les phrases d'origine voisines.
+    // Renvoie { phrases, retiresDebut, retiresFin }.
+    function phrasesAInserer(nouveaux, segmentsOrigine, partie) {
+      var dansPartie = function (seg) { var m = milieuSegment(seg); return m >= partie.debut && m <= partie.fin; };
+      var phrases = nouveaux.filter(function (seg) { return dansPartie(seg) && phraseUtile(seg); });
+      var voisines = segmentsOrigine.filter(function (seg) { return !dansPartie(seg) && phraseUtile(seg); });
+      var avant = voisines.filter(function (seg) { return finSegment(seg) <= partie.debut + 1 && finSegment(seg) >= partie.debut - 20; })
+        .map(function (seg) { return seg.text; }).join(' ');
+      var apres = voisines.filter(function (seg) { return debutSegment(seg) >= partie.fin - 1 && debutSegment(seg) <= partie.fin + 20; })
+        .map(function (seg) { return seg.text; }).join(' ');
+      var texte = phrases.map(function (seg) { return seg.text; }).join(' ');
+      var retiresDebut = recouvrementDebut(motsCompares(texte), motsCompares(avant));
+      phrases = retirerMots(phrases, retiresDebut, false);
+      texte = phrases.map(function (seg) { return seg.text; }).join(' ');
+      var retiresFin = recouvrementFin(motsCompares(texte), motsCompares(apres));
+      phrases = retirerMots(phrases, retiresFin, true);
+      return { phrases: phrases, retiresDebut: retiresDebut, retiresFin: retiresFin };
+    }
+
     // L'extrait remplace-t-il le passage ? avant / apres : bilans du passage (voir bilanPassage).
     // - Passage qui était un trou (aucun texte au départ) : oui dès qu'il y a plus de jetons par seconde. S'il reste
     //   plus de 2 mots absents des jetons, le texte est gardé quand même, mais le passage reste signalé (la phrase
@@ -2085,15 +2181,20 @@
             var nouveaux = (reponse.donnees && Array.isArray(reponse.donnees.segments) ? reponse.donnees.segments : []).map(function (seg) {
               return Object.assign({}, seg, { start: debutSegment(seg) + extrait.debutSecondes, end: finSegment(seg) + extrait.debutSecondes, extrait: true });
             });
+            // Génériques inventés et doublons aux jointures retirés AVANT de mesurer l'extrait.
+            var insertion = phrasesAInserer(nouveaux, donnees.segments, partie);
             var avant = bilanPassage(donnees.segments, partie.debut, partie.fin);
-            var apres = bilanPassage(nouveaux, partie.debut, partie.fin);
+            var apres = bilanPassage(insertion.phrases, partie.debut, partie.fin);
             var accepte = extraitFaitMieux(avant, apres);
-            Object.assign(reponse.appel.extrait, { avant: avant, apres: apres, accepte: accepte, regle: avant.jetonsParSeconde === 0 ? 'trou' : 'stricte' });
+            Object.assign(reponse.appel.extrait, {
+              avant: avant, apres: apres, accepte: accepte, regle: avant.jetonsParSeconde === 0 ? 'trou' : 'stricte',
+              motsRepetesRetires: insertion.retiresDebut + insertion.retiresFin
+            });
             if (!accepte) return;
             partie.acceptee = true;
             var dansPartie = function (seg) { var m = milieuSegment(seg); return m >= partie.debut && m <= partie.fin; };
             donnees.segments = donnees.segments.filter(function (seg) { return !dansPartie(seg); })
-              .concat(nouveaux.filter(dansPartie))
+              .concat(insertion.phrases)
               .sort(function (a, b) { return debutSegment(a) - debutSegment(b); });
           });
         }).catch(function (erreur) {
@@ -4688,7 +4789,8 @@
       if (extrait && extrait.avant) {
         lignes.push('Sur le passage : avant ' + extrait.avant.jetonsParSeconde + ' jetons/s et ' + extrait.avant.motsAbsents +
           ' mot(s) absent(s) ; extrait ' + extrait.apres.jetonsParSeconde + ' jetons/s et ' + extrait.apres.motsAbsents + ' mot(s) absent(s)' +
-          (extrait.regle === 'trou' ? ' (trou au départ : gardé dès qu\'il y a plus de jetons par seconde).' : ' (règle stricte).'));
+          (extrait.regle === 'trou' ? ' (trou au départ : gardé dès qu\'il y a plus de jetons par seconde).' : ' (règle stricte).') +
+          (extrait.motsRepetesRetires ? ' ' + extrait.motsRepetesRetires + ' mot(s) répétant les phrases voisines retiré(s) de l\'extrait.' : ''));
       }
       if (extrait && extrait.erreur) lignes.push('Extrait non obtenu : ' + extrait.erreur);
       lignes.push('Version de l\'appli : ' + (appel.versionAppli || 'antérieure à 14 quater'));

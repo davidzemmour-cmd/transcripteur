@@ -37,6 +37,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 bis | Données brutes de Groq gardées et exportables (diagnostic), détection et alerte des passages abîmés, contexte jamais abîmé, génériques abîmés filtrés ; consignes de résumé corrigées (attribution, « selon X », propositions, « responsable non précisé » réservé aux actions, 5 questions ouvertes au plus) |
 | 14 ter | Phrases abîmées par Groq reconstituées à partir de leurs jetons (dictionnaire de Whisper dans le dépôt), nouvel essai supprimé ; voir « Défaut de Groq » ci-dessous |
 | 14 quater | Numéro de version en bas de Réglages et dans l'export de diagnostic ; bandeau « Nouvelle version disponible : toucher pour recharger » (confirmation si un travail est en cours) |
+| 14 quinquies | Passages perdus par Groq retranscrits par extraits de 30 à 60 s (trou, phrase encore abîmée, phrase pauvre en jetons) ; repère « [… passage non transcrit …] » ; testée en réel sur le débat radio : réponse de Prasant et minute sur le Hamas récupérées, transcription complète en 35 s environ. Détails ci-dessous |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -56,9 +57,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 - **Licence** : le dictionnaire vient du projet openai/whisper, sous licence MIT (Copyright (c) 2022 OpenAI) ; le texte de la licence est dans `whisper/LICENSE`.
 - À faire à part : signaler le bug à Groq (l'export de diagnostic contient l'identifiant de chaque requête, champ `x_groq`).
 
-## Étapes à venir
-
-### 14 quinquies — Retranscrire les passages perdus — **pull request en cours**
+## Passages perdus par Groq (étape 14 quinquies)
 Constat (débat radio, exports de diagnostic de 16 h 50, 17 h 13 et 18 h 09) : la reconstitution (14 ter) répare presque tous les passages abîmés, mais Groq perd parfois du texte, et pas seulement des accents :
 - **trou** : après « Et vous, Mickaël Prasant ? » (22 min 59 à 23 min 27), Groq ne renvoie aucune phrase pendant 28 s. Lors d'un passage précédent, la réponse avait pourtant été bien transcrite ;
 - **reconstitution partielle puis « ... »** : de 31 min 10 à 32 min 20, une phrase de 40 s a 32 mots absents de ses jetons, puis 30 s sont réduites à « ... ». C'est la minute sur la stratégie du Hamas.
@@ -69,7 +68,7 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
 - **Passages suspects** d'un morceau, d'après les minutages des phrases (les passages voisins sont réunis) :
   - trou d'au moins 5 s sans texte : aucune phrase, ou seulement « ... » ou des génériques inventés, y compris au début ou à la fin d'un morceau ;
   - phrase encore signalée après reconstitution (plus de 2 mots absents des jetons) ;
-  - phrase d'au moins 10 s avec moins de 2 jetons par seconde.
+  - phrase d'au moins 10 s avec moins de 2 jetons par seconde (critère revu en 14 sexies).
 
   Les passages sans son déjà connus (micro coupé, pause) ne sont jamais pris pour des pertes.
 - **Extrait** : le passage plus 3 s de marge de chaque côté, au moins 30 s, sans sortir du morceau. Au-delà de 60 s, le passage est coupé en parties égales, et non dans un silence : c'est plus simple, les marges couvrent les coupures. Le son est pris dans les échantillons décodés, dans les trames MP4/M4A, ou, pour un son envoyé en entier, dans le fichier décodé au premier extrait demandé.
@@ -97,6 +96,20 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
 **Limites :**
 - un passage récupéré seulement en partie reste signalé ;
 - les réponses des extraits ont été fabriquées à partir d'autres passages du même débat : le comportement réel de Groq sur un extrait de 30 à 60 s reste à confirmer au premier vrai test.
+
+**Test réel** (export de 20 h 00, v13) : réponse de Prasant récupérée (extrait de 34 s, 0 mot absent), passage du Hamas récupéré (2 extraits, de 32 mots absents à 0). Trois défauts, corrigés en 14 sexies.
+
+## Étapes à venir
+
+### 14 sexies — Doublons aux jointures, génériques, fausse alerte — **pull request en cours**
+- **Doublons aux jointures** (« Réplique le 7 octobre… Réplique le 7 octobre », « elle aussi décédée. Elle aussi décédé. », « ça donne victimes ça ne donne pas des droits ») :
+  - cause : les phrases des marges n'étaient déjà pas insérées, mais une phrase de l'extrait dont le milieu tombe dans le trou peut **déborder** sur la phrase d'origine voisine (« Réplique le 7 octobre… Mickaël Prasant » de 0:26 à 0:42, pour un trou qui finit à 0:35,6) ;
+  - correctif : les premiers et derniers mots de l'extrait qui répètent la fin de la phrase d'avant ou le début de la phrase d'après sont retirés de l'extrait. La comparaison se fait sans accents ni ponctuation, avec des mots « pareils » s'ils ont les 4 mêmes premières lettres (décédée / décédé, Prasant / Prasent), et 3 mots sur 4 retrouvés dans l'ordre suffisent. On garde la répétition la plus courte qui retrouve le plus de mots, pour ne pas retirer un mot vraiment dit deux fois (« … de victimes. Victimes, ça ne donne pas des droits »). Le diagnostic indique le nombre de mots retirés.
+- **Génériques inventés** : ils sont retirés des phrases de l'extrait (avec les « ... ») avant de mesurer les jetons par seconde. Ils étaient déjà exclus du calcul : à 4:25, les 0,44 jeton/s venaient d'une vraie phrase après les appels téléphoniques (« Une réalité qui nous incombait de victimes… »). Cette phrase était en partie en doublon avec la suivante ; elle est maintenant gardée sans le doublon.
+- **Fausse alerte « peu de texte »** à 9:32 (phrase saine dite lentement, 1,9 jeton/s sur 12 s). Nouveau critère : moins de 1,5 jeton/s sur au moins 10 s, ou moins de 2 jetons/s pour une phrase qui couvre toute une fenêtre de 30 s de Whisper (signe que Whisper a sauté une partie de la fenêtre). Sur les 4 exports du débat, la phrase de 9:32 n'est plus signalée. Toutes les vraies pertes le restent : réponse de Prasant, minute sur le Hamas, phrase abîmée de 21:36, et la perte de 19:56 des exports de 16 h 50 et 17 h 13 (1,7 jeton/s sur 30 s ; il y manquait « Tout à l'heure, Michael… Lévinas… Nous n'existerons pas sans l'autre »).
+- **Test** : en rejouant l'export de 20 h 00 (vraies réponses de Groq, morceaux et extraits), « Réplique le 7 octobre », « aussi décédé », « des droits » et « Et vous, Mickaël » n'apparaissent plus qu'une fois. Prasant et le Hamas sont toujours récupérés. Les tests de 14 quinquies (parcours complet WAV, gros WAV, vidéo MP4 ; règle des trous) passent toujours.
+- Reste : un mot répété par Groq à l'intérieur même d'un extrait (« par le Hamas. On / On n'en parle jamais ») n'est pas traité ; ce n'est pas une jointure.
+- Version 14 sexies (v14).
 
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
 Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.
