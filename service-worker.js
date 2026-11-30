@@ -5,8 +5,9 @@
 // Les appels à Groq (autre site) ne passent jamais par ici.
 // Il reçoit aussi les fichiers partagés depuis une autre appli (« Partager vers Transcripteur », Android).
 
-var VERSION_CACHE = 'transcripteur-v10';
+var VERSION_CACHE = 'transcripteur-v11';
 var CACHE_PARTAGE = 'transcripteur-partage';                  // le fichier partagé en attente (jamais effacé par une mise à jour)
+var CACHE_DICTIONNAIRE_WHISPER = 'transcripteur-dictionnaire-whisper'; // géré par l'appli elle-même (jamais effacé par une mise à jour)
 var ADRESSE_FICHIER_PARTAGE = './fichier-partage-en-attente';
 var DELAI_MAX_RESEAU = 4000; // ms : au-delà, on utilise la copie sur le téléphone
 var FICHIERS_APPLI = [
@@ -31,7 +32,7 @@ self.addEventListener('install', function (evenement) {
 self.addEventListener('activate', function (evenement) {
   evenement.waitUntil(
     caches.keys().then(function (noms) {
-      return Promise.all(noms.filter(function (nom) { return nom !== VERSION_CACHE && nom !== CACHE_PARTAGE; })
+      return Promise.all(noms.filter(function (nom) { return nom !== VERSION_CACHE && nom !== CACHE_PARTAGE && nom !== CACHE_DICTIONNAIRE_WHISPER; })
         .map(function (nom) { return caches.delete(nom); }));
     }).then(function () { return self.clients.claim(); })
   );
@@ -84,6 +85,9 @@ self.addEventListener('fetch', function (evenement) {
   }
   if (requete.method !== 'GET') return;
   if (new URL(requete.url).origin !== self.location.origin) return;
+  // Le dictionnaire de Whisper (environ 800 Ko) : l'appli le télécharge et le garde elle-même, sans le délai
+  // de 4 s du « réseau d'abord », qui couperait le téléchargement sur un réseau lent.
+  if (/\/whisper\/multilingual\.tiktoken$/.test(new URL(requete.url).pathname)) return;
 
   evenement.respondWith(
     chercherSurLeReseau(requete).catch(function () {

@@ -1571,7 +1571,9 @@
           var donnees = null;
           try { donnees = JSON.parse(corps); } catch (e) {}
           if (reponse.ok) {
-            return nettoyerTranscription(donnees, filtrage ? filtrage.passagesMuets : [], filtrage ? filtrage.decalage : 0);
+            return reparerSegmentsAbimes(donnees, appel).then(function () {
+              return nettoyerTranscription(donnees, filtrage ? filtrage.passagesMuets : [], filtrage ? filtrage.decalage : 0);
+            });
           }
           var detail = donnees && donnees.error && donnees.error.message ? donnees.error.message : '';
           if (reponse.status === 401 || reponse.status === 403) {
@@ -1714,12 +1716,15 @@
       return '[… ' + formaterDureePassage(passage.fin - passage.debut) + ' sans son : ' + texteCausePassage(passage.cause) + ' …]';
     }
 
-    // ---------- Passages abîmés par Whisper ----------
-    // Il arrive que Whisper renvoie un passage où chaque mot est coupé à son premier accent, à son
-    // apostrophe ou à son trait d'union, sans ponctuation : « Je viens d famille juive fran r sioniste ».
-    // Le défaut vient de la réponse de Groq (le texte brut est gardé pour le prouver), pas de l'appli.
-    // Signe le plus sûr : des « d », « j », « l », « qu »… isolés, qui n'existent pas en français correct
-    // (on écrit « d'une », « j'ai », « qu'on »), dans un passage sans aucun accent ni apostrophe.
+    // ---------- Passages abîmés par Groq ----------
+    // Groq renvoie parfois une phrase où chaque mot est coupé à son premier accent, à son apostrophe ou à
+    // son trait d'union, sans ponctuation : « Je viens d famille juive fran r sioniste ». Cause prouvée
+    // (étape 14 ter) : Groq découpe le son de son côté (environ toutes les 2 min 30) et fusionne les phrases
+    // autour de chaque coupure ; pour ces phrases-là, son champ « text » est mal fabriqué. Les jetons
+    // renvoyés avec la phrase (« tokens ») contiennent, eux, le bon texte : l'appli le reconstitue
+    // (voir reparerSegmentsAbimes). Les phrases saines ne sont jamais touchées.
+    // Signe le plus sûr du défaut : des « d », « j », « l », « qu »… isolés, qui n'existent pas en français
+    // correct (on écrit « d'une », « j'ai », « qu'on »), dans une phrase sans aucun accent ni apostrophe.
     var AMORCES_ELISION = ['d', 'j', 'l', 'n', 's', 'c', 'm', 't', 'qu', 'jusqu', 'lorsqu', 'puisqu', 'quelqu', 'presqu'];
 
     function estTexteAbime(texte) {
@@ -1731,25 +1736,142 @@
       return amorces >= 2 || (amorces >= 1 && !ponctuation && mots.length >= 6);
     }
 
-    // Transcrit un morceau. Si Whisper renvoie des passages abîmés, retranscrit le morceau une seule fois
-    // sans contexte et garde la version la moins abîmée. Chaque appel est noté dans appels (diagnostic).
-    // numero / total : place du morceau, pour le diagnostic.
+    // Transcrit un morceau (un seul appel : un nouvel essai ne corrige pas le défaut, qui revient aux mêmes
+    // endroits). L'appel est noté dans appels (diagnostic). numero / total : place du morceau.
     function transcrireMorceau(audio, nomFichier, contexte, filtrage, appels, numero, total) {
-      var premier = { morceau: numero, morceaux: total, tentative: contexte ? 'normale (avec contexte)' : 'normale (sans contexte)' };
-      appels.push(premier);
-      return transcrireAvecWhisper(audio, nomFichier, contexte, filtrage, premier).then(function (resultat) {
-        premier.passagesAbimes = resultat.abimes.length;
-        if (!resultat.abimes.length) return resultat;
-        var second = { morceau: numero, morceaux: total, tentative: 'nouvel essai sans contexte (passages abîmés)' };
-        appels.push(second);
-        return transcrireAvecWhisper(audio, nomFichier, '', filtrage, second).then(function (nouveau) {
-          second.passagesAbimes = nouveau.abimes.length;
-          var garde = nouveau.abimes.length <= resultat.abimes.length ? nouveau : resultat;
-          (garde === nouveau ? second : premier).versionGardee = true;
-          return garde;
-        }, function () {
-          return resultat; // le nouvel essai a échoué (quota, connexion) : on garde le premier, signalé comme abîmé
+      var appel = { morceau: numero, morceaux: total };
+      appels.push(appel);
+      return transcrireAvecWhisper(audio, nomFichier, contexte, filtrage, appel).then(function (resultat) {
+        appel.passagesAbimes = resultat.abimes.length;
+        return resultat;
+      });
+    }
+
+    // ---------- Reconstitution des phrases abîmées à partir de leurs jetons ----------
+    // Le dictionnaire de Whisper (whisper/multilingual.tiktoken, licence MIT, rangé dans le dépôt) donne,
+    // pour chaque numéro de jeton, ses octets de texte. Il n'est chargé que si une phrase abîmée apparaît,
+    // puis gardé dans un cache à part (il survit aux mises à jour de l'appli).
+    var ADRESSE_DICTIONNAIRE_WHISPER = './whisper/multilingual.tiktoken';
+    var CACHE_DICTIONNAIRE_WHISPER = 'transcripteur-dictionnaire-whisper';
+    var TAILLE_VOCABULAIRE_WHISPER = 50257;  // jetons 0 à 50256 : du texte ; au-delà, jetons spéciaux (minutage…), jamais du texte
+    var MOTS_NON_RETROUVES_MAX = 2;          // au-delà, la phrase reste signalée comme abîmée
+    var promesseDictionnaireWhisper = null;
+
+    function lireFichierDictionnaire() {
+      var ouvrirCache = window.caches ? caches.open(CACHE_DICTIONNAIRE_WHISPER).catch(function () { return null; }) : Promise.resolve(null);
+      return ouvrirCache.then(function (cache) {
+        return (cache ? cache.match(ADRESSE_DICTIONNAIRE_WHISPER) : Promise.resolve(null)).then(function (enCache) {
+          if (enCache) return enCache.text();
+          return fetch(ADRESSE_DICTIONNAIRE_WHISPER).then(function (reponse) {
+            if (!reponse.ok) throw new Error('dictionnaire introuvable (code ' + reponse.status + ')');
+            if (cache) cache.put(ADRESSE_DICTIONNAIRE_WHISPER, reponse.clone()).catch(function () {});
+            return reponse.text();
+          });
         });
+      });
+    }
+
+    // Renvoie (promesse) un tableau : numéro de jeton -> octets (Uint8Array).
+    function chargerDictionnaireWhisper() {
+      if (promesseDictionnaireWhisper) return promesseDictionnaireWhisper;
+      promesseDictionnaireWhisper = lireFichierDictionnaire().then(function (contenu) {
+        var table = new Array(TAILLE_VOCABULAIRE_WHISPER);
+        var lignes = contenu.split('\n');
+        for (var i = 0; i < lignes.length; i++) {
+          var morceaux = lignes[i].split(' ');
+          if (morceaux.length !== 2) continue;
+          var binaire = /^=*$/.test(morceaux[0]) ? '' : atob(morceaux[0]); // « = » : jeton vide (dernière ligne)
+          var octets = new Uint8Array(binaire.length);
+          for (var k = 0; k < binaire.length; k++) octets[k] = binaire.charCodeAt(k);
+          table[Number(morceaux[1])] = octets;
+        }
+        for (var n = 0; n < TAILLE_VOCABULAIRE_WHISPER; n++) {
+          if (!table[n]) throw new Error('dictionnaire incomplet');
+        }
+        return table;
+      });
+      promesseDictionnaireWhisper.catch(function () { promesseDictionnaireWhisper = null; });
+      return promesseDictionnaireWhisper;
+    }
+
+    // Texte d'une liste de jetons. Les jetons spéciaux (début, langue, minutage « <|2.40|> »…) sont exclus.
+    function decoderJetons(dictionnaire, jetons) {
+      var parties = [];
+      var total = 0;
+      jetons.forEach(function (jeton) {
+        if (typeof jeton !== 'number' || jeton < 0 || jeton >= TAILLE_VOCABULAIRE_WHISPER) return;
+        parties.push(dictionnaire[jeton]);
+        total += dictionnaire[jeton].length;
+      });
+      var octets = new Uint8Array(total);
+      var position = 0;
+      parties.forEach(function (p) { octets.set(p, position); position += p.length; });
+      return new TextDecoder('utf-8').decode(octets).replace(/\s+/g, ' ').trim();
+    }
+
+    // Le mot tel que Groq l'abîme : coupé à son premier caractère qui n'est ni une lettre sans accent ni un chiffre.
+    function motAbime(mot) { return /^[A-Za-z0-9]*/.exec(mot)[0]; }
+
+    // Aligne mot à mot la phrase abîmée et le texte des jetons (plus longue suite commune, en comparant chaque
+    // mot abîmé au mot des jetons abîmé de la même façon). Les mots retrouvés reprennent leur forme complète ;
+    // les mots des jetons absents de la phrase abîmée (« à », « été »…) sont repris ; les mots de la phrase
+    // abîmée absents des jetons (il arrive que la liste de jetons soit incomplète) sont gardés tels quels
+    // et comptés dans motsNonRetrouves.
+    function reconstituerPhrase(texteAbime, texteJetons) {
+      var a = texteAbime.split(/\s+/).filter(Boolean);
+      var b = texteJetons.split(/\s+/).filter(Boolean);
+      var pb = b.map(motAbime);
+      var n = a.length, m = b.length;
+      // Égalité, ou presque (« Russie » / « Russieie » : petit raté des jetons à l'endroit d'une fusion).
+      function pareils(i, j) {
+        var x = a[i], y = pb[j];
+        if (!y) return false;
+        return x === y || (x.length >= 3 && y.length >= 3 && (y.indexOf(x) === 0 || x.indexOf(y) === 0));
+      }
+      var longueurs = [];
+      for (var i = 0; i <= n; i++) { longueurs.push(new Array(m + 1).fill(0)); }
+      for (i = n - 1; i >= 0; i--) {
+        for (var j = m - 1; j >= 0; j--) {
+          longueurs[i][j] = pareils(i, j) ? longueurs[i + 1][j + 1] + 1 : Math.max(longueurs[i + 1][j], longueurs[i][j + 1]);
+        }
+      }
+      var sortie = [];
+      var nonRetrouves = 0;
+      i = 0; j = 0;
+      while (i < n || j < m) {
+        if (i < n && j < m && pareils(i, j) && longueurs[i][j] === longueurs[i + 1][j + 1] + 1) {
+          sortie.push(a[i] === pb[j] ? b[j] : a[i] + b[j].slice(pb[j].length));
+          i++; j++;
+        } else if (j < m && (i === n || longueurs[i][j + 1] >= longueurs[i + 1][j])) {
+          sortie.push(b[j]); j++;
+        } else {
+          sortie.push(a[i]); nonRetrouves++; i++;
+        }
+      }
+      return { texte: sortie.join(' '), motsNonRetrouves: nonRetrouves };
+    }
+
+    // Remplace, dans la réponse analysée, le texte des seules phrases abîmées par leur texte reconstitué.
+    // La réponse brute (appel.reponseBrute) n'est pas touchée. Si le dictionnaire ne peut pas être chargé,
+    // les phrases restent telles quelles (la détection et l'alerte prennent le relais).
+    function reparerSegmentsAbimes(donnees, appel) {
+      var segments = donnees && Array.isArray(donnees.segments) ? donnees.segments : [];
+      var abimes = segments.filter(function (s) { return estTexteAbime((s.text || '').trim()); });
+      if (!abimes.length) return Promise.resolve();
+      return chargerDictionnaireWhisper().then(function (dictionnaire) {
+        appel.reconstitutions = [];
+        abimes.forEach(function (segment) {
+          if (!Array.isArray(segment.tokens) || !segment.tokens.length) return;
+          var texteJetons = decoderJetons(dictionnaire, segment.tokens);
+          if (!texteJetons) return;
+          var avant = (segment.text || '').trim();
+          var resultat = reconstituerPhrase(avant, texteJetons);
+          segment.text = ' ' + resultat.texte;
+          segment.motsNonRetrouves = resultat.motsNonRetrouves;
+          appel.reconstitutions.push({ debut: segment.start, avant: avant, apres: resultat.texte, motsNonRetrouves: resultat.motsNonRetrouves });
+        });
+      }).catch(function (erreur) {
+        appel.erreurReconstitution = 'Reconstitution impossible : ' + (erreur && erreur.message ? erreur.message : 'erreur inconnue');
       });
     }
 
@@ -1758,8 +1880,8 @@
       if (!abimes || !abimes.length) return '';
       var moments = abimes.slice(0, 6).map(function (a) { return formaterDuree(a.debut); }).join(', ') +
         (abimes.length > 6 ? '…' : '');
-      return '⚠ Whisper a renvoyé ' + (abimes.length > 1 ? abimes.length + ' passages abîmés' : 'un passage abîmé') +
-        ' (mots coupés aux accents et apostrophes), même après un nouvel essai : à ' + moments +
+      return '⚠ Groq a renvoyé ' + (abimes.length > 1 ? abimes.length + ' passages abîmés' : 'un passage abîmé') +
+        ' (mots coupés aux accents et apostrophes) que l\'appli n\'a pas pu reconstituer entièrement : à ' + moments +
         '. Les données brutes sont dans le détail de l\'historique.';
     }
 
@@ -1801,7 +1923,7 @@
         if (douteux && dureeDansPassagesMuets(passages, debut, fin) > 0.5 * Math.max(fin - debut, 0.01)) return;
         if (doute > DOUTE_PAROLE_FORT && segment.avg_logprob < CONFIANCE_FAIBLE) return;
         elements.push({ temps: debut, texte: texte });
-        if (estTexteAbime(texte)) {
+        if (estTexteAbime(texte) || segment.motsNonRetrouves > MOTS_NON_RETROUVES_MAX) {
           abimes.push({ debut: debut, fin: fin, texte: texte.slice(0, 200) });
           contexte = []; // le contexte repart après le passage abîmé
         } else {
@@ -3634,7 +3756,7 @@
     var MAGASIN_TRANSCRIPTIONS = 'transcriptions'; // { id, date, source, nomFichierAudio, dureeSecondes, texte, statut, aAudio, typeAudio, tailleAudio }
     var MAGASIN_AUDIOS = 'audios';                 // { id, audio: Blob }
     // Données brutes de transcription, à part pour ne pas alourdir la liste de l'historique (plusieurs centaines de Ko
-    // pour une heure) : { id, appels: [{ morceau, tentative, prompt, statutHttp, reponseBrute, … }], passagesAbimes }
+    // pour une heure) : { id, appels: [{ morceau, prompt, statutHttp, reponseBrute, reconstitutions, … }], passagesAbimes }
     var MAGASIN_DIAGNOSTICS = 'diagnostics';
     var NOM_STOCKAGE_CONSERVER_AUDIO_IMPORTS = 'transcripteur_conserver_audio_imports';
     var DELAI_CONFIRMATION = 4000;                 // ms pour confirmer une suppression (deuxième appui)
@@ -4065,7 +4187,7 @@
         }
         if (entree.pauses && entree.pauses.length) infos.push(decrirePauses(entree.pauses));
         if (entree.passagesAbimes && entree.passagesAbimes.length) {
-          infos.push('⚠ Passages abîmés par Whisper : ' + entree.passagesAbimes.map(function (a) { return formaterDuree(a.debut); }).join(', '));
+          infos.push('⚠ Passages abîmés par Groq : ' + entree.passagesAbimes.map(function (a) { return formaterDuree(a.debut); }).join(', '));
         }
         sousTitreDetail.textContent = infos.join(' · ');
         if (!memeEntree) {
@@ -4213,8 +4335,9 @@
 
     // Version lisible d'un appel à Groq : ce qui a été envoyé, puis chaque phrase reçue avec ses mesures.
     function texteAppelLisible(appel) {
-      var lignes = ['=== Morceau ' + (appel.morceau || 1) + ' sur ' + (appel.morceaux || 1) + ' · tentative ' + (appel.tentative || '?') +
-        (appel.versionGardee ? ' · version gardée' : '') + ' ==='];
+      // tentative / versionGardee : seulement dans les diagnostics faits avant l'étape 14 ter (nouvel essai supprimé).
+      var lignes = ['=== Morceau ' + (appel.morceau || 1) + ' sur ' + (appel.morceaux || 1) +
+        (appel.tentative ? ' · tentative ' + appel.tentative : '') + (appel.versionGardee ? ' · version gardée' : '') + ' ==='];
       lignes.push('Envoyé le ' + (appel.date || '?') + ' · ' + (appel.fichier || '?') + ' · ' + formaterOctets(appel.tailleOctets || 0) +
         ' · début à ' + formaterDuree(appel.debutSecondes || 0) + ' · ' + (appel.modele || '?') + ', langue ' + (appel.langue || '?') +
         ', température ' + appel.temperature);
@@ -4223,7 +4346,10 @@
         : 'Aucun contexte envoyé (prompt vide).');
       if (appel.erreur) lignes.push('Erreur : ' + appel.erreur);
       if (appel.statutHttp !== undefined) lignes.push('Réponse HTTP ' + appel.statutHttp + ' · ' + (appel.reponseBrute || '').length + ' caractères');
-      if (typeof appel.passagesAbimes === 'number') lignes.push('Passages abîmés détectés : ' + appel.passagesAbimes);
+      var reconstitutions = appel.reconstitutions || [];
+      if (reconstitutions.length) lignes.push('Phrases abîmées reconstituées à partir de leurs jetons : ' + reconstitutions.length);
+      if (appel.erreurReconstitution) lignes.push(appel.erreurReconstitution);
+      if (typeof appel.passagesAbimes === 'number') lignes.push('Passages restés abîmés : ' + appel.passagesAbimes);
       var donnees = null;
       try { donnees = JSON.parse(appel.reponseBrute); } catch (e) {}
       if (donnees && Array.isArray(donnees.segments)) {
@@ -4235,6 +4361,11 @@
             ' · avg_logprob ' + (typeof seg.avg_logprob === 'number' ? seg.avg_logprob.toFixed(3) : '?') +
             ' · compression_ratio ' + (typeof seg.compression_ratio === 'number' ? seg.compression_ratio.toFixed(2) : '?') +
             (estTexteAbime(texte.trim()) ? ' · ⚠ ABÎMÉ' : '') + '\n    ' + texte.trim());
+          reconstitutions.forEach(function (r) {
+            if (r.debut !== seg.start) return;
+            lignes.push('    → reconstitué' + (r.motsNonRetrouves ? ' (' + r.motsNonRetrouves + ' mot(s) absent(s) des jetons, gardé(s) abîmé(s))' : '') +
+              ' : ' + r.apres);
+          });
         });
       } else if (appel.reponseBrute) {
         lignes.push('Réponse brute :', appel.reponseBrute.slice(0, 5000) + (appel.reponseBrute.length > 5000 ? '…' : ''));
