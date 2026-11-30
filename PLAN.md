@@ -74,7 +74,11 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
   Les passages sans son déjà connus (micro coupé, pause) ne sont jamais pris pour des pertes.
 - **Extrait** : le passage plus 3 s de marge de chaque côté, au moins 30 s, sans sortir du morceau. Au-delà de 60 s, le passage est coupé en parties égales, et non dans un silence : c'est plus simple, les marges couvrent les coupures. Le son est pris dans les échantillons décodés, dans les trames MP4/M4A, ou, pour un son envoyé en entier, dans le fichier décodé au premier extrait demandé.
 - **Envoi** : sans contexte, une seule fois par extrait, avec la même reconstitution par les jetons. En cas de quota atteint, même attente automatique que pour un morceau, puis un seul nouvel envoi. Toute autre erreur : on garde le texte d'origine.
-- **« L'extrait fait mieux »** = plus de jetons par seconde sur le passage (phrases utiles seulement) **et** pas plus de mots absents qu'avant. Les phrases dont le milieu tombe dans le passage sont alors remplacées par celles de l'extrait. Sinon on garde l'original.
+- **« L'extrait fait mieux »** :
+  - pour un passage qui était un trou (aucun texte au départ) : plus de jetons par seconde suffit. Avec au plus 2 mots absents, le passage compte comme récupéré. Avec plus de 2, le texte de l'extrait est gardé quand même, mais le passage reste signalé ;
+  - pour une phrase abîmée ou pauvre en jetons (règle stricte) : plus de jetons par seconde (phrases utiles seulement) **et** pas plus de mots absents qu'avant.
+
+  Les phrases dont le milieu tombe dans le passage sont alors remplacées par celles de l'extrait. Sinon on garde l'original.
 - **Repère** : ce qui reste sans aucun texte dans un passage signalé (trou, « ... ») ne disparaît plus en silence. Chaque intervalle vide d'au moins 5 s reçoit le repère « [… passage non transcrit, 22:59 à 23:27 …] ». La consigne de résumé sur les marques techniques le mentionne.
 - **Alerte** : nombre de passages récupérés, et nombre de passages restés signalés avec leurs minutes. Mêmes informations dans le détail de l'historique (étiquette « ⚠ passages signalés ») et dans l'export de diagnostic : `passagesSignales`, `passagesRecuperes`, et un appel par extrait avec ses mesures avant et après et la décision (gardé ou non).
 - Version 14 quinquies (v13).
@@ -88,9 +92,11 @@ Une parole normale produit environ 5 jetons par seconde, et deux phrases se suiv
 
 **Coût en quota** (calculé en rejouant la détection sur les 6 morceaux de l'export de 18 h 09, débat de 51 min) : 9 extraits, 5 min 48 de son, soit **+11,4 % du quota du débat** et 9 requêtes de plus. Dont 3 min 52 pour le morceau 1 (appels téléphoniques, début de l'émission, une phrase lente à 9 min 32), qui ne récupère rien mais n'a coûté que ses secondes de quota. À comparer avec le nouvel essai de 14 bis, qui coûtait jusqu'à +100 %.
 
+- **Trou, cas assouplis** (réponse de Prasant rendue abîmée exprès dans l'extrait) : 0 et 2 mots absents, extrait gardé et passage récupéré ; 11 mots absents, extrait gardé mais passage resté signalé.
+
 **Limites :**
-- un extrait qui récupère du texte mais garde ne serait-ce qu'un mot absent n'est pas gardé pour un trou, qui avait 0 mot absent (règle « pas plus de mots absents qu'avant », appliquée à la lettre) ;
-- un passage récupéré seulement en partie reste signalé.
+- un passage récupéré seulement en partie reste signalé ;
+- les réponses des extraits ont été fabriquées à partir d'autres passages du même débat : le comportement réel de Groq sur un extrait de 30 à 60 s reste à confirmer au premier vrai test.
 
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
 Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.

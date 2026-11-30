@@ -1917,8 +1917,8 @@
     // - une phrase d'au moins 10 s avec moins de 2 jetons par seconde (une parole normale en produit environ 5).
     // Pour chacun, seul un extrait de 30 à 60 s autour est renvoyé à Groq, sans contexte, une seule fois :
     // assez court pour que Groq ne le coupe pas de son côté. Le texte de l'extrait remplace le passage seulement
-    // s'il fait mieux : plus de jetons par seconde sur le passage, et pas plus de mots absents qu'avant.
-    // Sinon le texte d'origine est gardé ; un passage resté sans texte reçoit un repère
+    // s'il fait mieux (voir extraitFaitMieux). Sinon le texte d'origine est gardé ; un passage resté sans texte
+    // reçoit un repère
     // « [… passage non transcrit, 22:59 à 23:27 …] », et l'alerte le signale.
     var TROU_MIN_SECONDES = 5;
     var DUREE_MIN_PHRASE_PEU_DENSE = 10;      // s
@@ -2025,6 +2025,17 @@
       return { jetonsParSeconde: Math.round(100 * jetons / Math.max(fin - debut, 1)) / 100, motsAbsents: absents };
     }
 
+    // L'extrait remplace-t-il le passage ? avant / apres : bilans du passage (voir bilanPassage).
+    // - Passage qui était un trou (aucun texte au départ) : oui dès qu'il y a plus de jetons par seconde. S'il reste
+    //   plus de 2 mots absents des jetons, le texte est gardé quand même, mais le passage reste signalé (la phrase
+    //   concernée est encore suspecte à la vérification finale).
+    // - Phrase abîmée ou pauvre en jetons : règle stricte, plus de jetons par seconde et pas plus de mots absents qu'avant.
+    function extraitFaitMieux(avant, apres) {
+      if (apres.jetonsParSeconde <= avant.jetonsParSeconde) return false;
+      if (avant.jetonsParSeconde === 0) return true;
+      return apres.motsAbsents <= avant.motsAbsents;
+    }
+
     // Envoi d'un extrait. Si Groq demande d'attendre (quota), même attente automatique que pour un morceau, puis
     // un seul nouvel envoi ; toute autre erreur est remontée (le texte d'origine est alors gardé).
     // noterAppel(appel) : prévient de chaque fiche de diagnostic créée.
@@ -2076,8 +2087,8 @@
             });
             var avant = bilanPassage(donnees.segments, partie.debut, partie.fin);
             var apres = bilanPassage(nouveaux, partie.debut, partie.fin);
-            var accepte = apres.jetonsParSeconde > avant.jetonsParSeconde && apres.motsAbsents <= avant.motsAbsents;
-            Object.assign(reponse.appel.extrait, { avant: avant, apres: apres, accepte: accepte });
+            var accepte = extraitFaitMieux(avant, apres);
+            Object.assign(reponse.appel.extrait, { avant: avant, apres: apres, accepte: accepte, regle: avant.jetonsParSeconde === 0 ? 'trou' : 'stricte' });
             if (!accepte) return;
             partie.acceptee = true;
             var dansPartie = function (seg) { var m = milieuSegment(seg); return m >= partie.debut && m <= partie.fin; };
@@ -4676,7 +4687,8 @@
         (appel.tentative ? ' · tentative ' + appel.tentative : '') + (appel.versionGardee ? ' · version gardée' : '') + ' ==='];
       if (extrait && extrait.avant) {
         lignes.push('Sur le passage : avant ' + extrait.avant.jetonsParSeconde + ' jetons/s et ' + extrait.avant.motsAbsents +
-          ' mot(s) absent(s) ; extrait ' + extrait.apres.jetonsParSeconde + ' jetons/s et ' + extrait.apres.motsAbsents + ' mot(s) absent(s).');
+          ' mot(s) absent(s) ; extrait ' + extrait.apres.jetonsParSeconde + ' jetons/s et ' + extrait.apres.motsAbsents + ' mot(s) absent(s)' +
+          (extrait.regle === 'trou' ? ' (trou au départ : gardé dès qu\'il y a plus de jetons par seconde).' : ' (règle stricte).'));
       }
       if (extrait && extrait.erreur) lignes.push('Extrait non obtenu : ' + extrait.erreur);
       lignes.push('Version de l\'appli : ' + (appel.versionAppli || 'antérieure à 14 quater'));
