@@ -59,24 +59,35 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 ## Étapes à venir
 
 ### 14 quinquies — Retranscrire les passages perdus — **proposée, non commencée**
-Constat (débat radio retranscrit avec 14 ter) : la reconstitution répare presque tous les passages abîmés, mais Groq perd parfois du texte, et pas seulement des accents. Deux cas :
-- après « Et vous, Mickaël Prasant ? », sa réponse sur le rabbin au bulldozer a disparu. Elle était bien présente, en phrases saines, dans la transcription précédente : le défaut ne tombe pas toujours sur les mêmes phrases ;
-- de 31 min 10 à 32 min 20 de l'enregistrement (morceau 4, de 2 min 09 à 3 min 19 du morceau) : environ 1 min sur la stratégie du Hamas manque. Dans l'export, ce passage tient en 40 s avec seulement 45 jetons, puis 30 s réduites à « ... » (3 jetons). Une parole normale produit environ 5 jetons par seconde (95 % des phrases dépassent 2,7). Le texte manque donc aussi dans les jetons : la reconstitution ne peut pas le retrouver.
+Constat (débat radio retranscrit en 14 quater, export de diagnostic de 18 h 09) : la reconstitution répare presque tous les passages abîmés, mais Groq perd parfois du texte, et pas seulement des accents. Trois formes, toutes visibles dans les minutages des phrases :
+- **trou** : après « Et vous, Mickaël Prasant ? » (morceau 3, de 22 min 59 à 23 min 27 de l'enregistrement), Groq ne renvoie aucune phrase pendant 28 s. La réponse sur le rabbin au bulldozer avait pourtant été bien transcrite lors d'un passage précédent ;
+- **reconstitution partielle** : de 31 min 10 à 31 min 50 (morceau 4), une phrase de 40 s n'a que 45 jetons et 32 mots absents de ses jetons ;
+- **« ... »** : de 31 min 50 à 32 min 20, 30 s réduites à « ... » (3 jetons). Avec le cas précédent, c'est la minute sur la stratégie du Hamas. Ces « ... » sont aujourd'hui retirés sans rien dire.
 
-Proposition : retranscrire seulement l'extrait concerné, assez court pour que Groq ne le coupe pas de son côté (ses coupures tombent toutes les 2 min 24 environ sur un morceau de 10 min).
+Une parole normale produit environ 5 jetons par seconde (95 % des phrases dépassent 2,7), et deux phrases se suivent normalement à moins de 2 s. Groq ne répond pas toujours pareil à une même requête : le défaut ne tombe pas toujours sur les mêmes phrases.
+
+Proposition : retranscrire seulement un extrait autour de chaque passage suspect, assez court pour que Groq ne le coupe pas de son côté (ses coupures tombent toutes les 2 min 24 environ sur un morceau de 10 min).
 - **Passages suspects**, d'après les minutages des phrases :
+  - trou d'au moins 5 s sans phrase (entre deux phrases, au début ou à la fin d'un morceau) ;
   - phrase encore signalée après reconstitution (plus de 2 mots absents des jetons) ;
-  - phrase d'au moins 10 s avec moins de 2 jetons par seconde (« ... » compris ; aujourd'hui ces « ... » sont retirés sans rien dire).
+  - phrase d'au moins 10 s avec moins de 2 jetons par seconde (« ... » et génériques inventés compris).
 - **Extrait** : du début à la fin du passage suspect, plus 3 s de marge de chaque côté, et au moins 30 s. Les passages suspects voisins sont réunis. Au-delà de 60 s, l'extrait est coupé en plusieurs, si possible dans un silence (comme le découpage actuel). Le son est pris dans le morceau déjà préparé : échantillons décodés, ou trames MP4/M4A ; un petit fichier envoyé en entier doit d'abord être décodé.
 - **Envoi** : sans contexte, une seule fois par extrait, avec la même reconstitution par les jetons que pour un morceau.
-- **Remplacement** : les phrases du morceau dont le milieu tombe dans le passage suspect sont remplacées par les phrases de l'extrait, recalées dans le temps, dont le milieu tombe aussi dans le passage suspect (les marges ne servent qu'au contexte sonore). Si l'extrait ne donne rien de mieux (moins de texte, ou encore abîmé), le passage d'origine est gardé et signalé par l'alerte.
+- **Remplacement** : les phrases du morceau dont le milieu tombe dans le passage suspect sont remplacées par les phrases de l'extrait, recalées dans le temps, dont le milieu tombe aussi dans le passage suspect ; pour un trou, les phrases de l'extrait sont insérées. Les marges ne servent qu'au contexte sonore. Si l'extrait ne donne rien de mieux (moins de texte, ou encore abîmé), le passage d'origine est gardé et signalé par l'alerte.
 - **Diagnostic** : chaque extrait est un appel à part dans l'export (début, fin, raison, réponse brute).
-- **Coût en quota** (compte gratuit de Groq ; limites à revérifier dans la console Groq : environ 7 200 s de son par heure et 28 800 s par jour, 20 requêtes par minute, au moins 10 s facturées par requête) :
-  - sur ce débat de 51 min, les critères ci-dessus retiennent 6 passages, environ 3 min 15 de son en tout. Avec les marges et le minimum de 30 s, il faut compter 4 à 5 min de son supplémentaires, soit **+8 à 10 % du quota du débat**, et 6 à 8 requêtes de plus ;
-  - à comparer avec le nouvel essai de 14 bis, qui coûtait jusqu'à +100 % et a déclenché des refus de quota ;
-  - un seul essai par extrait, jamais de boucle. Si le quota est atteint, on garde le texte d'origine et on signale le passage.
-- **À vérifier au premier test réel** : un extrait de 30 à 60 s est-il bien rendu sans coupure ni phrase fusionnée par Groq ? Le passage du Hamas réapparaît-il ? Une partie des « ... » peut être de vrais silences ou de la musique de générique ; leur extrait ne coûte alors que quelques secondes de quota, pour rien.
 
+**Essai à blanc sur l'export de 18 h 09** (détection seulement : l'appli ne sait pas encore découper ni renvoyer d'extrait) :
+- les deux passages perdus sont repérés : le trou de 28 s après la question à Prasant, et la minute sur le Hamas (31 min 10 à 32 min 20) ;
+- le début du morceau 1 est repéré aussi, avec des trous de 7 et 17 s, des « ... » et des génériques inventés (« Sous-titrage Société Radio-Canada ») de 2 min 45 à 5 min 14. Les mêmes trous figuraient déjà dans l'export de 16 h 50. C'est soit de la musique de générique, soit de la parole perdue (la phrase reprend ensuite au milieu : « … une responsabilité qui nous incombait de victimes ») : à vérifier à l'écoute ;
+- en tout, 9 passages suspects. Une fois réunis et découpés, cela fait 7 extraits, environ 5 min 30 de son.
+
+**Coût en quota** (compte gratuit de Groq ; limites à revérifier dans la console Groq : environ 7 200 s de son par heure et 28 800 s par jour, 20 requêtes par minute, au moins 10 s facturées par requête) :
+- sur ce débat de 51 min : environ 5 min 30 de son en plus, soit **+11 % du quota du débat**, et 7 requêtes de plus ;
+- à comparer avec le nouvel essai de 14 bis, qui coûtait jusqu'à +100 % ;
+- la limite horaire est déjà atteinte quand on retranscrit le débat plusieurs fois dans l'heure : 4 morceaux sur 6 ont été refusés une première fois à 18 h 09, avec environ 4 min 30 d'attente automatique chacun. Les extraits passent par la même attente automatique ;
+- un seul essai par extrait, jamais de boucle. Si le quota est épuisé pour la journée, on garde le texte d'origine et on signale le passage.
+
+**À vérifier au premier test réel** : un extrait de 30 à 60 s est-il bien rendu sans trou ni phrase fusionnée par Groq ? La réponse de Prasant et le passage du Hamas réapparaissent-ils ? Les passages qui sont vraiment de la musique ne coûtent que leurs secondes de quota, pour rien.
 
 ### 15 — Canevas de résumé « Réunion », « Conférence » et « Débat / émission »
 Canevas de résumé modifiables dans Réglages. Ne touche pas à l'enregistrement.
