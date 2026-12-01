@@ -43,6 +43,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15 | Canevas de résumé (Réunion, Conférence, Débat / émission, et canevas créés) dans Réglages ; choix au moment du résumé ; appliqués au résumé long ; repères remplacés par « [...] » ; résumé et canevas dans l'export de diagnostic |
 | 15.1 | Liste de canevas au-dessus de « Refaire le résumé » ; plus de retour en haut à chaque tranche d'un résumé long ; écran, entrée et position rétablis si Android recharge la page |
 | 15.2 | Champ « Intervenants », passe « tours de parole » (plages), réflexion moyenne pour le débat, citation exacte des chiffres, réponses jamais coupées en silence, appels du résumé dans l'export ; testée en réel : 3 intervenants, synthèse complète, Mossoul juste, mais étiquetage juste à 51 % seulement |
+| 15.3 | Tours de parole : une étiquette par phrase (fenêtres de 80 phrases, réflexion haute), étiquettes et réponses brutes dans l'export |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -220,7 +221,28 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.3 — Tours de parole : une étiquette par phrase — **pull request en cours**
+### 15.4 — « Refaire le résumé » relance toujours, et toute erreur s'affiche — **pull request en cours**
+**Constat** (export de 17 h 59, v19) : après « Refaire le résumé » sur le débat, le résumé gardé était toujours celui de la v18 (03:01 UTC), les tours de parole ceux de la v18 (méthode 1, sans date ni appels), et rien dans l'export ne montrait qu'une relance avait été tentée.
+
+**Causes trouvées dans le code** (le cas normal, rejoué avec une fausse API, fonctionnait) :
+- un appel à Groq sans délai maximal : s'il ne revenait jamais (téléphone en veille, réseau changé), le résumé restait « en cours » indéfiniment, boutons grisés ;
+- rien n'était gardé avant la fin complète (tours de parole + résumé, 14 à 16 min pour le débat) : une appli mise en arrière-plan ou rechargée perdait toute trace de la relance, et à la réouverture rien ne le disait ;
+- l'avancement d'un résumé interrompu (`resumeEnCours`) n'était pas dans l'export ;
+- plusieurs cas sortaient sans message (résumé déjà en cours, transcription en cours, texte vide, erreur au démarrage) ;
+- après un échec, « Refaire le résumé » devenait « Reprendre le résumé ».
+
+**Fait :**
+- « Refaire le résumé » relance toujours un résumé complet. Les tours de parole déjà calculés avec la méthode actuelle et la même liste d'intervenants sont réutilisés (c'est indiqué : « tours de parole repris du … ») ; avec une liste modifiée, ils sont refaits.
+- Bouton à part « Reprendre le résumé interrompu » quand un essai a laissé des phrases étiquetées ou des tranches.
+- Délai maximal de 3 min par appel ; un nouvel essai, puis erreur affichée.
+- Aucun refus ni erreur en silence : message pour chaque cas, filet pour les erreurs inattendues.
+- L'essai est gardé avec l'entrée dès son lancement (date, version, mode, appels faits, erreur éventuelle) ; à la réouverture, un essai échoué ou non terminé est signalé.
+- Export : `resumeNonTermine` (lancé le, version, erreur, phrases étiquetées, tranches faites, appels) et version de l'appli qui a fait le résumé.
+- Version 15.4 (v20).
+
+**Tests automatiques** (Chromium, fausse API) : 14 vérifications (échec d'une fenêtre, reprise des seules fenêtres manquantes, Refaire après réussite, Groq muet, clic pendant un résumé, appli fermée, erreur au démarrage, clé absente).
+
+### 15.3 — Tours de parole : une étiquette par phrase — **fusionnée (v19)**
 **Mesure de la 15.2** (export 20 h 37, comparé à la référence des tours de parole établie à la lecture : A = Alain Finkielkraut, C = Claude Askolovitch, M = Michaël Prazan) :
 - **51 % de phrases justes** (225 sur 442 ; 54 % hors passages incertains) ;
 - 18 changements d'orateur retrouvés sur 36 ;
