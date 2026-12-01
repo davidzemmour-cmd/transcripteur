@@ -551,7 +551,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.3 (v19)';
+    var VERSION_APPLI = '15.4 (v20)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -3731,6 +3731,7 @@
     // Limites de réponse, réflexion du modèle comprise (étape 15.2 : la synthèse du débat était coupée à 2 000).
     var JETONS_MAX_REPONSE_RESUME = 5000;    // résumé simple, regroupement et synthèse finale
     var JETONS_MAX_REPONSE_MORCEAU = 3000;   // résumé intermédiaire d'une tranche
+    var DELAI_MAX_APPEL_RESUME = 180000;     // ms : au-delà, l'appel est abandonné (un nouvel essai, puis erreur affichée)
     var JETONS_MAX_REPONSE_TOURS = 4000;     // tours de parole d'une fenêtre (réflexion haute + une ligne par phrase)
     var JETONS_MIN_REPONSE = 800;
     // Groq compte le texte envoyé ET la limite de réponse demandée dans sa limite de 8 000 jetons par minute
@@ -4237,8 +4238,14 @@
     // Une réponse coupée par la limite (finDeReponse « length ») est renvoyée telle quelle : l'appelant décide.
     function appelerModeleResume(modele, consignes, contenu, cle, jetonsMax, effort) {
       var debut = Date.now();
+      // Délai maximal : sans lui, un appel perdu (téléphone en veille, réseau changé) laissait le résumé
+      // « en cours » indéfiniment, sans message.
+      var controleur = typeof AbortController === 'function' ? new AbortController() : null;
+      var delaiDepasse = false;
+      var minuteur = controleur ? setTimeout(function () { delaiDepasse = true; controleur.abort(); }, DELAI_MAX_APPEL_RESUME) : null;
       return fetch(URL_API_CHAT, {
         method: 'POST',
+        signal: controleur ? controleur.signal : undefined,
         headers: { 'Authorization': 'Bearer ' + cle, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           model: modele,
@@ -4251,6 +4258,7 @@
           max_completion_tokens: jetonsMax || JETONS_MAX_REPONSE_RESUME
         })
       }).catch(function () {
+        if (delaiDepasse) throw erreurDelaiResume();
         throw erreurTranscription('Pas de connexion, ou Groq injoignable.');
       }).then(function (reponse) {
         // Jetons encore disponibles cette minute (si Groq laisse la page lire ces en-têtes).
@@ -4291,7 +4299,21 @@
             (reponse.status === 400 && /model/i.test(detail));
           throw erreur;
         });
+      }).then(function (resultat) {
+        clearTimeout(minuteur);
+        return resultat;
+      }, function (erreur) {
+        clearTimeout(minuteur);
+        if (delaiDepasse && !(erreur && erreur.delaiDepasse) && !(erreur && erreur.messageUtilisateur)) throw erreurDelaiResume();
+        throw erreur;
       });
+    }
+
+    function erreurDelaiResume() {
+      var erreur = erreurTranscription('Groq n\'a pas répondu en ' + formaterAttente(DELAI_MAX_APPEL_RESUME / 1000) +
+        ' (téléphone en veille ou connexion coupée ?).');
+      erreur.delaiDepasse = true;
+      return erreur;
     }
 
     function verifierCleEtConnexion() {
@@ -4356,6 +4378,11 @@
             if (travail.annule) throw erreur;
             return appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle, options, relance);
           });
+        }
+        if (erreur.delaiDepasse && travail.essais < 1) {
+          travail.essais++;
+          travail.suivi('Résumé : Groq ne répond pas, nouvel essai (' + libelle + ')…');
+          return appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle, options, relance);
         }
         if (erreur.modeleIndisponible && !etat.secours) {
           etat.secours = true;
@@ -4543,7 +4570,16 @@
       tours.appendChild(titreTours);
       tours.appendChild(texteDesTours);
       tranches.insertAdjacentElement('afterend', tours);
+      // « Reprendre le résumé » (après une interruption) : bouton à part, pour que « Refaire le résumé » relance
+      // toujours un résumé complet.
+      var boutonReprendre = document.createElement('button');
+      boutonReprendre.type = 'button';
+      boutonReprendre.className = 'bouton-secondaire';
+      boutonReprendre.textContent = 'Reprendre le résumé interrompu';
+      boutonReprendre.hidden = true;
+      boutonRefaire.insertAdjacentElement('beforebegin', boutonReprendre);
       var enCours = false;
+      var debutEnCours = 0;
       var resumeAffiche = null;
       var etatLong = null;   // résumé long interrompu, gardé en mémoire pour la reprise
       var travailActuel = null;
@@ -4554,6 +4590,7 @@
       function boutonsActifs(actifs) {
         boutonResumer.disabled = !actifs;
         boutonRefaire.disabled = !actifs;
+        boutonReprendre.disabled = !actifs;
         choixCanevas.disabled = !actifs;
         choixCanevasRefaire.disabled = !actifs;
         intervenantsHaut.champ.disabled = !actifs;
@@ -4587,6 +4624,7 @@
         var details = resume ? ['Résumé du ' + formaterDateHeure(resume.date), nomCourtModele(resume.modele)] : [];
         if (resume && 'canevas' in resume) details.push(resume.canevas ? 'Canevas : ' + resume.canevas.nom + (resume.canevas.modifie ? ' (modifié)' : '') : 'Résumé libre');
         if (resume && resume.intervenants && resume.intervenants.length) details.push(resume.intervenants.length + ' intervenants');
+        if (resume && resume.toursDeParole) details.push(resume.toursDeParole.repris ? 'tours de parole repris' + (resume.toursDeParole.dateTours ? ' du ' + formaterDateHeure(resume.toursDeParole.dateTours) : '') : 'tours de parole calculés');
         if (resume && resume.morceaux) details.push(resume.morceaux.length + ' tranches');
         if (resume && resume.detailModeles) details.push(resume.detailModeles);
         infos.textContent = details.join(' · ');
@@ -4613,6 +4651,7 @@
         enCours = false;
         boutonsActifs(true);
         afficherMessageDans(message, '', '');
+        boutonReprendre.hidden = true;
         afficher(null);
       }
 
@@ -4627,12 +4666,73 @@
         }).catch(function () { return null; });
       }
 
+      function compterFaits(etat) {
+        if (!etat) return { morceaux: 0, phrases: 0 };
+        return {
+          morceaux: (etat.morceaux || []).filter(function (m) { return m; }).length,
+          phrases: Array.isArray(etat.orateurs) ? etat.orateurs.filter(function (o) { return o !== null && o !== undefined; }).length : 0
+        };
+      }
+
+      function texteFaits(faits) {
+        return (faits.phrases ? ' Phrases déjà étiquetées (tours de parole) : ' + faits.phrases + ' (gardées).' : '') +
+          (faits.morceaux ? ' Tranches déjà résumées : ' + faits.morceaux + ' (gardées).' : '');
+      }
+
+      // Affiche un résumé lancé auparavant et jamais terminé (échec, ou appli fermée / mise en veille pendant le travail).
+      function signalerInterruption(sauve) {
+        if (enCours || !sauve) return;
+        var faits = compterFaits(sauve);
+        var quand = sauve.debut ? ' lancé le ' + formaterDateHeure(sauve.debut) : '';
+        var texteMessage = sauve.erreur
+          ? 'Le dernier résumé' + quand + ' a échoué : ' + sauve.erreur
+          : 'Le dernier résumé' + quand + ' ne s\'est pas terminé (appli fermée ou mise en veille pendant le travail ?).';
+        texteMessage += texteFaits(faits) + (faits.morceaux || faits.phrases
+          ? ' « Reprendre le résumé interrompu » continue sans les refaire ; « Refaire le résumé » repart de zéro.'
+          : ' Appuie sur « Refaire le résumé » pour relancer.');
+        afficherMessageDans(message, texteMessage, 'erreur');
+        boutonReprendre.hidden = !(faits.morceaux || faits.phrases);
+        if (!resumeAffiche) {
+          boutonRefaire.hidden = false;
+          boutonRefaire.textContent = 'Refaire le résumé';
+          boutonRefaire.dataset.mode = 'refaire';
+          choixCanevasRefaire.hidden = false;
+          majRappelIntervenants();
+        }
+        zone.hidden = false;
+      }
+
+      function signaler(texteMessage) {
+        zone.hidden = false;
+        afficherMessageDans(message, texteMessage, 'erreur');
+        zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+
       // mode : 'premier' (bouton Résumer), 'refaire' (repart de zéro) ou 'reprendre' (après une interruption).
+      // Jamais de retour en silence : chaque refus ou erreur est affiché.
       function lancer(mode) {
-        if (enCours || options.occupe()) return;
+        if (enCours) {
+          signaler('Un résumé est déjà en cours' + (debutEnCours ? ' (lancé à ' + formaterDateHeure(debutEnCours).replace(/^.* à /, '') + ')' : '') +
+            ' : patiente jusqu\'à la fin, ou un message d\'erreur s\'affichera.');
+          return;
+        }
+        if (options.occupe()) { signaler('Transcription en cours : le résumé pourra être lancé à la fin.'); return; }
         var transcription = options.elementTexte.textContent.trim();
-        if (!transcription) return;
+        if (!transcription) { signaler('Pas de texte à résumer.'); return; }
         if (mode === 'premier' && texte.textContent) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        try {
+          lancerSansFiltre(mode, transcription);
+        } catch (erreur) {
+          if (enCours) relacherAntiVeille('resume');
+          enCours = false;
+          travailActuel = null;
+          boutonsActifs(true);
+          signaler('Le résumé n\'a pas pu démarrer : ' + (erreur && erreur.message ? erreur.message : String(erreur)));
+          if (resumeAffiche) boutonRefaire.hidden = false;
+        }
+      }
+
+      function lancerSansFiltre(mode, transcription) {
         zone.hidden = false;
         var source = options.lireSource();
         var canevas = choixCanevas.value === 'libre' ? null : trouverCanevas(choixCanevas.value);
@@ -4641,9 +4741,8 @@
         var texteIntervenants = intervenantsHaut.champ.value;
         var intervenants = lireListeIntervenants(texteIntervenants);
         if (transcription.length > LONGUEUR_MAX_RESUME_LONG) {
-          afficherMessageDans(message, 'Texte trop long pour le résumé (environ ' + formaterDureeLongue(dureeEstimeeTexte(transcription, source)) +
-            ', maximum environ 4 h).', 'erreur');
-          zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          signaler('Texte trop long pour le résumé (environ ' + formaterDureeLongue(dureeEstimeeTexte(transcription, source)) +
+            ', maximum environ 4 h).');
           return;
         }
         // Résumé long si le texte (étiqueté, s'il y a des intervenants : environ 5 % de plus) dépasse la limite.
@@ -4657,40 +4756,57 @@
           '|' + empreinteTexte(JSON.stringify(intervenants));
         // Les tours de parole ne dépendent que du texte et des intervenants : réutilisables avec un autre canevas.
         var empreinteTours = empreinteTexte(texteEnvoye) + '|' + empreinteTexte(JSON.stringify(intervenants));
+        var debut = Date.now();
         sauverIntervenants();
         enCours = true;
+        debutEnCours = debut;
         boutonsActifs(false);
+        boutonReprendre.hidden = true;
         afficher(null);
         zone.hidden = false;
-        afficherMessageDans(message, 'Résumé en cours…', '');
+        afficherMessageDans(message, (mode === 'reprendre' ? 'Reprise du résumé…' : 'Résumé en cours…') +
+          (intervenants.length ? ' (d\'abord les tours de parole, puis le résumé : plusieurs minutes pour un long débat ; garde l\'appli ouverte)' : ''), '');
         zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
         if (long || intervenants.length) activerAntiVeille('resume'); // écran allumé : le téléphone ne met pas l'appli en pause
 
-        var sauverEtat = function (etat) {
-          Promise.resolve(promesseEntree).then(function (id) {
-            if (id) return mettreAJourEntree(id, { resumeEnCours: etat });
+        // État gardé avec l'entrée pendant tout le travail : il sert à la reprise et figure dans l'export de diagnostic
+        // (date de lancement, version, appels déjà faits, erreur éventuelle), même si le résumé n'aboutit pas.
+        var sauverEtat = function (etat, erreur) {
+          var copie = Object.assign(nouvelEtatResumeLong(empreinte), etat || {}, {
+            debut: debut, versionAppli: VERSION_APPLI, mode: mode, canevas: photo ? photo.nom : 'libre', intervenants: intervenants.length,
+            appels: travailActuel && travailActuel.etat === etat ? travailActuel.journal : (etat && etat.appels) || [],
+            erreur: erreur || null
+          });
+          return Promise.resolve(promesseEntree).then(function (id) {
+            if (id) return mettreAJourEntree(id, { resumeEnCours: copie });
           }).catch(function () {});
         };
 
         // 1. Tours de parole (si des intervenants sont donnés), repris de l'entrée s'ils sont déjà faits ;
         // 2. résumé simple ou long du texte (étiqueté s'il y a des intervenants).
         var etiquetage = null;
-        var calcul = Promise.all([verifierCleEtConnexion(), mode === 'refaire' ? null : lireEtatSauve(promesseEntree, empreinte),
+        var etatEnMemoire = mode === 'refaire' ? null : lireEtatSauve(promesseEntree, empreinte); // (lit etatLong tout de suite)
+        etatLong = null; // l'état d'un essai précédent ne doit pas être pris pour celui-ci
+        var calcul = Promise.all([verifierCleEtConnexion(), etatEnMemoire,
           intervenants.length ? Promise.resolve(promesseEntree).then(function (id) { return id ? lireEntree(id) : null; }).catch(function () { return null; }) : null])
           .then(function (resultats) {
             var etat = resultats[1] ? JSON.parse(JSON.stringify(resultats[1])) : nouvelEtatResumeLong(empreinte);
+            var journal = Array.isArray(etat.appels) ? etat.appels : [];
+            delete etat.appels;
+            delete etat.erreur;
             etat.secours = false; // on retente le modèle principal à chaque lancement
             etat.secoursDepuis = '';
             etatLong = etat;
             var dejaFaits = etat.morceaux.filter(function (m) { return m; }).length;
             travailActuel = {
-              cle: resultats[0], etat: etat, essais: 0, rythme: null, annule: false, canevas: canevas, intervenants: intervenants, journal: [],
-              sauver: sauverEtat,
+              cle: resultats[0], etat: etat, essais: 0, rythme: null, annule: false, canevas: canevas, intervenants: intervenants, journal: journal,
+              sauver: function (e) { sauverEtat(e); },
               suivi: function (texteSuivi) {
                 if (monJeton === jeton) afficherMessageDans(message, texteSuivi + (dejaFaits ? ' (reprise : ' + dejaFaits + ' déjà faits)' : ''), '');
               }
             };
             var travail = travailActuel;
+            sauverEtat(etat); // trace du lancement, avant le premier appel
             if (!intervenants.length) return texteEnvoye;
             var phrases = decouperPhrases(texteEnvoye);
             // Tours déjà faits avec la méthode actuelle (une étiquette par phrase, étape 15.3) pour ce texte et cette liste :
@@ -4701,6 +4817,7 @@
             return (dejaCalcules ? Promise.resolve(dejaCalcules) : calculerTours(phrases, intervenants, travail)).then(function (orateurs) {
               etiquetage = {
                 repris: !!dejaCalcules,
+                dateTours: dejaCalcules ? (sauves.date || null) : Date.now(),
                 repliques: 0,
                 phrasesInconnues: orateurs.filter(function (o) { return o < 0; }).length,
                 phrasesManquantes: dejaCalcules ? (sauves.phrasesManquantes || 0) : (etat.phrasesManquantes || 0),
@@ -4718,6 +4835,8 @@
                     appels: travail.journal.filter(function (a) { return /^tours de parole/.test(a.role); })
                   } });
                 }).catch(function () {});
+              } else {
+                travail.suivi('Tours de parole repris (calculés le ' + formaterDateHeure(sauves.date) + ' avec la même liste). Résumé en cours…');
               }
               return etiquete;
             });
@@ -4736,11 +4855,11 @@
           var alerte = ligneAlerteResume(passages);
           var avertissementCoupe = resultat.coupe ? '⚠ Résumé incomplet : une réponse du modèle a été coupée par la limite de longueur, même après un nouvel essai plus court.' : '';
           var resume = { texte: [alerte, avertissementCoupe, resultat.texte].filter(Boolean).join('\n\n'), date: Date.now(), modele: resultat.modele, canevas: photo,
-            intervenants: intervenants, coupe: !!resultat.coupe, appels: resultat.journal || [] };
+            intervenants: intervenants, coupe: !!resultat.coupe, appels: resultat.journal || [], versionAppli: VERSION_APPLI, debut: debut };
           if (etiquetage) {
             resume.texteEtiquete = etiquetage.texte;
-            resume.toursDeParole = { repris: etiquetage.repris, phrases: etiquetage.phrases, repliques: etiquetage.repliques,
-              phrasesInconnues: etiquetage.phrasesInconnues, phrasesManquantes: etiquetage.phrasesManquantes };
+            resume.toursDeParole = { repris: etiquetage.repris, dateTours: etiquetage.dateTours, methode: METHODE_TOURS, phrases: etiquetage.phrases,
+              repliques: etiquetage.repliques, phrasesInconnues: etiquetage.phrasesInconnues, phrasesManquantes: etiquetage.phrasesManquantes };
           }
           if (resultat.morceaux) resume.morceaux = resultat.morceaux;
           if (resultat.detailModeles) resume.detailModeles = resultat.detailModeles;
@@ -4764,37 +4883,40 @@
           });
         }).catch(function (erreur) {
           if (long || intervenants.length) relacherAntiVeille('resume');
+          var texteErreur = (erreur && erreur.messageUtilisateur) || ('Erreur inattendue : ' + (erreur && erreur.message ? erreur.message : String(erreur)));
+          sauverEtat(etatLong, texteErreur); // l'échec reste visible à la réouverture et dans l'export
           if (monJeton !== jeton) return;
           enCours = false;
           travailActuel = null;
           boutonsActifs(true);
-          var texteErreur = erreur.messageUtilisateur || ('Erreur inattendue : ' + erreur.message);
-          var phrasesEtiquetees = etatLong && Array.isArray(etatLong.orateurs) ? etatLong.orateurs.filter(function (o) { return o !== null && o !== undefined; }).length : 0;
-          var faits = etatLong ? etatLong.morceaux.filter(function (m) { return m; }).length : 0;
-          if (faits || phrasesEtiquetees) {
-            texteErreur += (faits ? ' Tranches déjà résumées : ' + faits + ' (gardées).' : '') +
-              (phrasesEtiquetees ? ' Phrases déjà étiquetées (tours de parole) : ' + phrasesEtiquetees + ' (gardées).' : '') +
-              ' Appuie sur « Reprendre le résumé » pour continuer sans les refaire.';
-            faits = faits || phrasesEtiquetees;
-          }
-          afficherMessageDans(message, texteErreur, 'erreur');
+          var faits = compterFaits(etatLong);
+          var reprenable = !!(faits.morceaux || faits.phrases);
+          if (reprenable) texteErreur += texteFaits(faits) + ' « Reprendre le résumé interrompu » continue sans les refaire.';
           afficher(precedent);
+          afficherMessageDans(message, texteErreur, 'erreur');
+          zone.hidden = false;
+          boutonReprendre.hidden = !reprenable;
           boutonRefaire.hidden = false;
           choixCanevasRefaire.hidden = false;
-          if (faits) {
-            boutonRefaire.textContent = 'Reprendre le résumé';
-            boutonRefaire.dataset.mode = 'reprendre';
-          } else {
-            boutonRefaire.textContent = precedent ? 'Refaire le résumé' : 'Réessayer le résumé';
-            boutonRefaire.dataset.mode = precedent ? 'refaire' : 'reprendre';
-          }
+          majRappelIntervenants();
+          boutonRefaire.textContent = precedent ? 'Refaire le résumé' : 'Réessayer le résumé';
+          boutonRefaire.dataset.mode = 'refaire';
+          zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }).catch(function (erreur) {
+          // Dernier filet : une erreur dans l'affichage lui-même.
+          enCours = false;
+          travailActuel = null;
+          boutonsActifs(true);
+          signaler('Erreur inattendue pendant le résumé : ' + (erreur && erreur.message ? erreur.message : String(erreur)));
         });
       }
 
       boutonResumer.addEventListener('click', function () { lancer(autreCanevasChoisi() ? 'refaire' : 'premier'); });
       choixCanevas.addEventListener('change', majBoutonResumer);
       choixCanevasRefaire.addEventListener('change', majBoutonResumer);
-      boutonRefaire.addEventListener('click', function () { lancer(boutonRefaire.dataset.mode || 'refaire'); });
+      // « Refaire le résumé » relance toujours un résumé complet (jamais de « déjà à jour »).
+      boutonRefaire.addEventListener('click', function () { lancer('refaire'); });
+      boutonReprendre.addEventListener('click', function () { lancer('reprendre'); });
 
       return {
         vider: vider,
@@ -4807,7 +4929,8 @@
         },
         enCours: function () { return enCours; },
         majBoutonResumer: majBoutonResumer,
-        definirIntervenants: definirIntervenants
+        definirIntervenants: definirIntervenants,
+        signalerInterruption: signalerInterruption
       };
     }
 
@@ -5438,6 +5561,8 @@
         texteDetail.textContent = entree.texte || '';
         if (!memeEntree) { cadreResumeHistorique.vider(); cadreResumeHistorique.definirIntervenants(entree.intervenants || ''); }
         cadreResumeHistorique.afficher(entree.texte ? entree.resume : null);
+        // Résumé lancé puis jamais terminé (échec, appli fermée ou mise en veille) : dit, avec la reprise possible.
+        if (!memeEntree && entree.texte && entree.resumeEnCours) cadreResumeHistorique.signalerInterruption(entree.resumeEnCours);
         if (!memeEntree) afficherMessageDans(messageDetail, '', '');
         if (!entree.texte && !messageDetail.textContent) {
           afficherMessageDans(messageDetail, entree.aAudio ? 'Pas encore transcrit.' : 'Pas de texte, et l\'audio n\'a pas été gardé.', '');
@@ -5675,6 +5800,7 @@
           // Résumé, avec le canevas utilisé (copie et version) et les résumés par tranche (résumé long).
           resume: entree.resume ? {
             date: new Date(entree.resume.date).toISOString(),
+            versionAppli: entree.resume.versionAppli || null,
             modele: entree.resume.modele || null,
             detailModeles: entree.resume.detailModeles || null,
             canevas: 'canevas' in entree.resume ? (entree.resume.canevas || 'libre') : 'inconnu (résumé fait avant l\'étape 15)',
@@ -5687,6 +5813,17 @@
             // Chaque appel au modèle de résumé : rôle, modèle, réflexion, limite, raison de fin, jetons, réponse brute.
             appels: entree.resume.appels || null
           } : null,
+          // Résumé lancé mais pas terminé (en cours, échoué ou interrompu) : date, version, avancement, erreur, appels.
+          resumeNonTermine: entree.resumeEnCours ? (function (r) {
+            return {
+              lanceLe: r.debut ? new Date(r.debut).toISOString() : null, versionAppli: r.versionAppli || null, mode: r.mode || null,
+              canevas: r.canevas || null, intervenants: r.intervenants || 0, erreur: r.erreur || null,
+              phrasesEtiquetees: Array.isArray(r.orateurs) ? r.orateurs.filter(function (o) { return o !== null && o !== undefined; }).length : 0,
+              phrases: Array.isArray(r.orateurs) ? r.orateurs.length : null,
+              tranchesFaites: (r.morceaux || []).filter(function (m) { return m; }).length,
+              appels: r.appels || []
+            };
+          })(entree.resumeEnCours) : null,
           intervenantsSaisis: entree.intervenants || null,
           // Tours de parole gardés avec l'entrée : méthode, codes, réponses brutes de la passe, et l'étiquette de chaque phrase.
           toursDeParole: entree.toursDeParole ? (function (tours) {
