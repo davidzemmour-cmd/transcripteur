@@ -551,7 +551,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.2 (v18)';
+    var VERSION_APPLI = '15.3 (v19)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -3731,7 +3731,7 @@
     // Limites de réponse, réflexion du modèle comprise (étape 15.2 : la synthèse du débat était coupée à 2 000).
     var JETONS_MAX_REPONSE_RESUME = 5000;    // résumé simple, regroupement et synthèse finale
     var JETONS_MAX_REPONSE_MORCEAU = 3000;   // résumé intermédiaire d'une tranche
-    var JETONS_MAX_REPONSE_TOURS = 3000;     // tours de parole d'une partie
+    var JETONS_MAX_REPONSE_TOURS = 4000;     // tours de parole d'une fenêtre (réflexion haute + une ligne par phrase)
     var JETONS_MIN_REPONSE = 800;
     // Groq compte le texte envoyé ET la limite de réponse demandée dans sa limite de 8 000 jetons par minute
     // (compte gratuit, gpt-oss-120b) : chaque requête reste en dessous, avec une marge.
@@ -3749,7 +3749,7 @@
       '4. Être nommé n\'est pas parler : n\'attribue jamais à quelqu\'un une phrase où il est seulement nommé, interpellé ou cité par un autre. « Claude a raison, il faut… » est dit par quelqu\'un d\'autre que Claude.',
       '5. Une variante d\'orthographe d\'un nom (« Prasant » / « Prasent », « Ascolovitch » / « Askolovitch » / « Escolovitch ») désigne la même personne, jamais une personne nouvelle. Garde l\'orthographe la plus fréquente.',
       '6. Une affirmation, une estimation ou un chiffre avancé par un orateur est son propos, pas un fait établi : rapporte-le comme « selon X, … » (ou « selon un intervenant, … »), jamais comme un fait. C\'est indispensable dans un débat ou une émission.',
-      '7. Ne renverse jamais une condition ni un lien logique : « je juge bon de le faire si X » ne veut pas dire « X dépend de mon jugement ».',
+      '7. Ne renverse jamais une condition ni un lien logique : « je juge bon de le faire si X » ne veut pas dire « X dépend de mon jugement ». Citer, rapporter, lire ou résumer une idée pour la critiquer, la réfuter ou s\'en indigner n\'est pas la soutenir : écris « X cite l\'idée que … pour la dénoncer », jamais « X affirme que … ».',
       '8. [...] marque un passage manquant ; n\'en rien déduire, et après [...], ne pas prolonger l\'attribution du propos précédent sans nouveau nom annoncé. Ne résume pas et ne cite pas ces marques (son coupé, pause, passage non transcrit).',
       '9. Si le texte est confus, incomplet ou incompréhensible par endroits, dis-le simplement au lieu de combler les trous.',
       '10. Une recommandation, une proposition, une revendication, un conseil ou un avis n\'est ni une décision ni une action : rapporte-le comme tel (« X propose de… », « un intervenant recommande… »), dans la rubrique prévue pour cela s\'il y en a une. Une décision ou une action n\'existe que si les participants eux-mêmes la prennent ou s\'engagent à la faire pendant l\'enregistrement. « Il faut que l\'État fasse… » est une proposition. Un débat, une émission ou une conférence n\'en contient en général aucune.',
@@ -3952,90 +3952,115 @@
       return phrases;
     }
 
-    var CONSIGNES_TOURS = [
-      'Tu identifies qui parle dans la transcription automatique d\'un débat ou d\'une émission. La transcription n\'indique pas qui parle : tu dois le déduire des indices du texte. Le texte est donné en phrases numérotées [n].',
-      'Indices :',
-      '- « X, votre réaction ? », « X, à vous », « Je me tourne vers X » : X parle juste après.',
-      '- « Vous avez raison, Alain », « Merci Claude », « Je vous réponds, Michael » : celui qui parle n\'est PAS la personne nommée.',
-      '- Un nom cité dans un argument (« comme dit Courtois », « selon Bruteau ») ne désigne pas l\'orateur.',
-      '- Une réplique qui contredit la phrase précédente (« Non, non… », « Pas du tout ») marque en général un changement d\'orateur.',
-      '- L\'animateur pose les questions, relance, donne la parole ; il peut aussi donner son avis.',
-      '- « [...] » marque un passage manquant : après [...], ne prolonge pas l\'orateur précédent sans indice nouveau.',
-      'Règles de réponse :',
-      '- N\'utilise que les noms de la liste, avec leur orthographe exacte, ou « inconnu » si les indices ne suffisent pas. Ne devine jamais.',
-      '- Une phrase à cheval sur deux orateurs va à celui qui en dit la plus grande partie ; le changement d\'orateur suivant est noté normalement.',
-      '- Réponds uniquement par des lignes « début-fin : Nom » couvrant toutes les phrases de la partie, dans l\'ordre, sans trou ni chevauchement (par exemple « 1-14 : Alain Finkielkraut », puis « 15-42 : Claude Askolovitch »). Une phrase seule : « 43 : inconnu ». Aucun autre texte.'
-    ].join('\n');
+    // ---- Passe « tours de parole » (étape 15.3) ----
+    // Une étiquette par phrase (code court par intervenant, « ? » = inconnu), par fenêtres de 80 phrases.
+    // Chaque fenêtre reçoit les 10 phrases d'avant avec leurs étiquettes déjà décidées et les 5 phrases d'après
+    // sans étiquette (contexte seulement : un « Merci Claude » qui suit renseigne sur qui vient de parler).
+    var METHODE_TOURS = 2;        // 1 : plages « début-fin » (v18) ; 2 : une étiquette par phrase
+    var PHRASES_PAR_FENETRE = 80;
+    var CONTEXTE_AVANT_TOURS = 10;
+    var CONTEXTE_APRES_TOURS = 5;
+    var FENETRE_MIN_TOURS = 20;   // une fenêtre plus petite n'est plus partagée en deux
 
-    // Retrouve l'intervenant d'un nom renvoyé par le modèle : nom exact, ou un mot du nom (4 lettres au moins)
-    // qui ne désigne qu'un seul intervenant. Sinon -1 (inconnu).
-    function indiceIntervenant(nom, intervenants) {
-      var cherche = normaliserPhrase(nom);
-      if (!cherche || cherche === 'inconnu') return -1;
-      for (var i = 0; i < intervenants.length; i++) if (normaliserPhrase(intervenants[i].nom) === cherche) return i;
-      var trouves = [];
-      var mots = cherche.split(' ').filter(function (m) { return m.length >= 4; });
-      intervenants.forEach(function (intervenant, k) {
-        var motsNom = normaliserPhrase(intervenant.nom).split(' ').filter(function (m) { return m.length >= 4; });
-        if (mots.some(function (m) { return motsNom.some(function (n) { return motsPareils(m, n); }); })) trouves.push(k);
+    // Un code d'une lettre par intervenant : l'initiale de son nom si elle est libre, sinon une autre lettre du nom.
+    function codesIntervenants(intervenants) {
+      var pris = {};
+      return intervenants.map(function (intervenant) {
+        var lettres = normaliserPhrase(intervenant.nom).toUpperCase().replace(/[^A-Z]/g, '') + 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+        for (var i = 0; i < lettres.length; i++) {
+          if (!pris[lettres[i]]) { pris[lettres[i]] = true; return lettres[i]; }
+        }
+        return '?';
       });
-      return trouves.length === 1 ? trouves[0] : -1;
     }
 
-    // Lit la réponse « début-fin : Nom » d'une partie (phrases premiere à derniere, numéros globaux).
-    // Renvoie un orateur (indice, -1 = inconnu, null = non couvert) par phrase de la partie.
-    function lireTours(reponse, premiere, derniere, intervenants) {
+    var CONSIGNES_TOURS = [
+      'Tu identifies qui parle dans la transcription automatique d\'un débat ou d\'une émission. La transcription n\'indique pas qui parle : tu dois le déduire des indices du texte. Chaque intervenant a un code d\'une lettre, donné avec son rôle. Le texte est donné en phrases numérotées [n].',
+      'Indices :',
+      '- « X, votre réaction ? », « X, à vous », « Je me tourne vers X » : X parle juste après.',
+      '- « Vous avez raison, Alain », « Merci Claude », « Je vous réponds, Michael », « Tout à l\'heure, Michael, vous avez dit… » : celui qui parle n\'est PAS la personne nommée.',
+      '- Un nom cité dans un argument (« comme dit Courtois », « selon Bruteau ») ne désigne pas l\'orateur.',
+      '- Une citation lue à voix haute (un passage de livre, les propos de quelqu\'un, une phrase qu\'on dénonce) reste dans la réplique de celui qui la lit.',
+      '- Une réplique qui contredit la phrase précédente (« Non, non… », « Pas du tout ») marque en général un changement d\'orateur.',
+      '- L\'animateur pose les questions, relance, donne la parole, lit des textes ; il peut aussi donner son avis. Les rôles indiqués aident à reconnaître qui parle (un auteur parle de « mon livre »).',
+      '- Un orateur change souvent au milieu d\'un long passage : vérifie chaque phrase, ne prolonge pas un orateur par habitude.',
+      '- « [...] » marque un passage manquant : après [...], ne prolonge pas l\'orateur précédent sans indice nouveau.',
+      'Règles de réponse :',
+      '- Une phrase à cheval sur deux orateurs va à celui qui en dit la plus grande partie ; le changement d\'orateur suivant est noté normalement.',
+      '- Réponds par une ligne pour CHAQUE phrase de la partie « Phrases à étiqueter », dans l\'ordre : son numéro, une espace, le code de son orateur (par exemple « 12 A »). Rien pour les phrases de contexte. Code « ? » si les indices ne suffisent pas ; ne devine jamais. Aucun autre texte.'
+    ].join('\n');
+
+    // Lit les lignes « n CODE » d'une fenêtre (phrases premiere à derniere, numéros à partir de 1).
+    // Renvoie un orateur par phrase : indice dans la liste, -1 = inconnu (« ? »), null = phrase sans ligne.
+    function lireEtiquettes(reponse, premiere, derniere, codes) {
       var orateurs = [];
       for (var n = premiere; n <= derniere; n++) orateurs.push(null);
       (reponse || '').split('\n').forEach(function (ligne) {
-        var m = /^\s*[-•*]?\s*\[?(\d+)\]?\s*(?:(?:-|–|à)\s*\[?(\d+)\]?)?\s*:\s*(.+?)\s*$/.exec(ligne);
+        var m = /^\s*[-•*]?\s*\[?(\d+)\]?\s*[:.\-–)]?\s*\**([A-Za-z?])\**(?:\s|$)/.exec(ligne);
         if (!m) return;
-        var de = Math.max(premiere, Number(m[1])), a = Math.min(derniere, Number(m[2] || m[1]));
-        var orateur = indiceIntervenant(m[3].replace(/[*_«»"]/g, ''), intervenants);
-        for (var k = de; k <= a; k++) if (orateurs[k - premiere] === null) orateurs[k - premiere] = orateur;
+        var n = Number(m[1]);
+        if (n < premiere || n > derniere || orateurs[n - premiere] !== null) return;
+        orateurs[n - premiere] = codes.indexOf(m[2].toUpperCase());
       });
       return orateurs;
     }
 
-    // Passe « tours de parole » : un appel par partie d'environ TAILLE_MORCEAU_RESUME caractères, chaque partie
-    // recevant le dernier orateur de la précédente. Les parties déjà faites (etat.tours) ne sont pas refaites.
-    // Renvoie (promesse) un orateur par phrase (indice dans intervenants, -1 = inconnu).
+    // Renvoie (promesse) un orateur par phrase (indice dans intervenants, -1 = inconnu). Les phrases déjà
+    // étiquetées (etat.orateurs, après une interruption) ne sont pas refaites. Une phrase sans ligne dans la
+    // réponse devient « ? » (sans hériter de la précédente) et est comptée dans etat.phrasesManquantes.
     function calculerTours(phrases, intervenants, travail) {
       var etat = travail.etat;
-      etat.tours = etat.tours || [];
-      var parties = [];
-      var debut = 0, taille = 0;
-      phrases.forEach(function (phrase, i) {
-        taille += phrase.length + 6;
-        if (taille >= TAILLE_MORCEAU_RESUME || i === phrases.length - 1) { parties.push([debut, i]); debut = i + 1; taille = 0; }
-      });
-      var liste = intervenants.map(function (i, k) { return (k + 1) + '. ' + texteIntervenant(i); }).join('\n');
-      function partie(p) {
-        if (p >= parties.length) return Promise.resolve();
-        if (etat.tours[p]) return partie(p + 1);
-        var premiere = parties[p][0], derniere = parties[p][1];
-        var precedent = null;
-        for (var q = p - 1; q >= 0 && precedent === null; q--) {
-          var fin = etat.tours[q] || [];
-          for (var k = fin.length - 1; k >= 0; k--) if (fin[k] !== null && fin[k] !== undefined) { precedent = fin[k]; break; }
-        }
-        var contenu = 'Intervenants :\n' + liste + '\n\n' +
-          (p === 0 ? 'Début de l\'enregistrement.' : 'Dernier orateur de la partie précédente : ' + (precedent === null || precedent < 0 ? 'inconnu' : intervenants[precedent].nom) + '.') +
-          '\n\nPartie ' + (p + 1) + ' sur ' + parties.length + ' (phrases ' + (premiere + 1) + ' à ' + (derniere + 1) + ') :\n\n' +
-          phrases.slice(premiere, derniere + 1).map(function (texte, k) { return '[' + (premiere + k + 1) + '] ' + texte; }).join('\n');
-        return appelerAvecQuota(travail, CONSIGNES_TOURS, contenu, JETONS_MAX_REPONSE_TOURS, 'tours de parole, partie ' + (p + 1) + ' sur ' + parties.length,
-          { effort: 'medium', plusCourt: 'Ne réfléchis pas longuement : réponds directement par les lignes « début-fin : Nom ».' })
+      var codes = codesIntervenants(intervenants);
+      if (!Array.isArray(etat.orateurs) || etat.orateurs.length !== phrases.length) {
+        etat.orateurs = phrases.map(function () { return null; });
+        etat.phrasesManquantes = 0;
+      }
+      var legende = intervenants.map(function (i, k) { return codes[k] + ' = ' + texteIntervenant(i); }).join('\n') + '\n? = inconnu';
+      var numero = function (k) { return '[' + (k + 1) + '] '; };
+      var code = function (o) { return o === null || o === undefined || o < 0 ? '?' : codes[o]; };
+
+      function fenetre(debut, fin, profondeur, nomFenetre) {
+        var avant = [];
+        for (var k = Math.max(0, debut - CONTEXTE_AVANT_TOURS); k < debut; k++) avant.push(numero(k) + code(etat.orateurs[k]) + ' | ' + phrases[k]);
+        var apres = [];
+        for (k = fin + 1; k <= Math.min(phrases.length - 1, fin + CONTEXTE_APRES_TOURS); k++) apres.push(numero(k) + phrases[k]);
+        var aEtiqueter = [];
+        for (k = debut; k <= fin; k++) aEtiqueter.push(numero(k) + phrases[k]);
+        var contenu = 'Codes des intervenants :\n' + legende + '\n\n' +
+          (avant.length ? 'Contexte précédent (déjà étiqueté « [n] code | phrase », ne pas répondre) :\n' + avant.join('\n') + '\n\n' : 'Début de l\'enregistrement.\n\n') +
+          'Phrases à étiqueter (' + (debut + 1) + ' à ' + (fin + 1) + ') :\n' + aEtiqueter.join('\n') +
+          (apres.length ? '\n\nContexte suivant (ne pas étiqueter) :\n' + apres.join('\n') : '\n\nFin de l\'enregistrement.');
+        return appelerAvecQuota(travail, CONSIGNES_TOURS, contenu, JETONS_MAX_REPONSE_TOURS, 'tours de parole, ' + nomFenetre,
+          { effort: 'high', effortRelance: 'medium', accepterCoupe: true,
+            plusCourt: 'Réfléchis moins longuement : réponds directement par les lignes « n CODE ».' })
           .then(function (resultat) {
-            var orateurs = lireTours(resultat.texte, premiere + 1, derniere + 1, intervenants);
-            // Une phrase non couverte par la réponse garde l'orateur de la phrase d'avant (sinon inconnu).
-            var dernier = precedent === null ? -1 : precedent;
-            etat.tours[p] = orateurs.map(function (o) { if (o === null) { o = dernier; } dernier = o; return o; });
-            etat.toursNonCouverts = (etat.toursNonCouverts || 0) + orateurs.filter(function (o) { return o === null; }).length;
+            // Encore coupée après le nouvel essai : la fenêtre est partagée en deux (une seule fois).
+            if (resultat.coupe && profondeur < 1 && fin - debut + 1 >= 2 * FENETRE_MIN_TOURS) {
+              var milieu = Math.floor((debut + fin) / 2);
+              return fenetre(debut, milieu, profondeur + 1, nomFenetre + ' (1re moitié)').then(function () {
+                return fenetre(milieu + 1, fin, profondeur + 1, nomFenetre + ' (2e moitié)');
+              });
+            }
+            var lus = lireEtiquettes(resultat.texte, debut + 1, fin + 1, codes);
+            lus.forEach(function (o, i) {
+              if (o === null) etat.phrasesManquantes = (etat.phrasesManquantes || 0) + 1;
+              etat.orateurs[debut + i] = o === null ? -1 : o;
+            });
             travail.sauver(etat);
-            return partie(p + 1);
           });
       }
-      return partie(0).then(function () { return [].concat.apply([], etat.tours); });
+
+      var fenetres = [];
+      for (var d = 0; d < phrases.length; d += PHRASES_PAR_FENETRE) fenetres.push([d, Math.min(phrases.length, d + PHRASES_PAR_FENETRE) - 1]);
+      function suivante(f) {
+        if (f >= fenetres.length) return Promise.resolve();
+        var debut = fenetres[f][0], fin = fenetres[f][1];
+        var faite = true;
+        for (var k = debut; k <= fin; k++) if (etat.orateurs[k] === null || etat.orateurs[k] === undefined) { faite = false; break; }
+        if (faite) return suivante(f + 1);
+        return fenetre(debut, fin, 0, 'fenêtre ' + (f + 1) + ' sur ' + fenetres.length).then(function () { return suivante(f + 1); });
+      }
+      return suivante(0).then(function () { return etat.orateurs.slice(); });
     }
 
     // Texte réécrit en répliques étiquetées, séparées par une ligne vide.
@@ -4043,7 +4068,7 @@
       var repliques = [];
       phrases.forEach(function (phrase, i) {
         if (phrase === '[...]') { repliques.push({ nom: null, phrases: ['[...]'] }); return; }
-        var nom = orateurs[i] >= 0 ? texteIntervenant(intervenants[orateurs[i]]) : 'Inconnu';
+        var nom = orateurs[i] >= 0 ? intervenants[orateurs[i]].nom : 'Inconnu';
         var derniere = repliques[repliques.length - 1];
         if (derniere && derniere.nom === nom) derniere.phrases.push(phrase);
         else repliques.push({ nom: nom, phrases: [phrase] });
@@ -4278,14 +4303,16 @@
 
     // Résumé simple (texte court) : renvoie { texte, modele, secours }.
     // État d'un résumé, gardé dans l'historique pour pouvoir reprendre après une interruption :
-    // { empreinte, tours: [orateurs par partie], morceaux: [{ texte, modele }], groupes: [{ texte, modele }], secours, secoursDepuis }
+    // { empreinte, orateurs: [un par phrase, null = pas encore étiquetée], morceaux: [{ texte, modele }], groupes: [{ texte, modele }], secours, secoursDepuis }
     function nouvelEtatResumeLong(empreinte) {
-      return { empreinte: empreinte, tours: [], morceaux: [], groupes: [], secours: false, secoursDepuis: '' };
+      return { empreinte: empreinte, orateurs: null, phrasesManquantes: 0, morceaux: [], groupes: [], secours: false, secoursDepuis: '' };
     }
 
     // Appel avec gestion du quota : attente automatique si elle est courte (limite par minute),
     // passage au modèle de secours sinon, arrêt (reprenable) si le secours est épuisé aussi.
-    // options (facultatif) : { effort ('low' ou 'medium'), plusCourt (consigne ajoutée si la réponse est coupée) }.
+    // options (facultatif) : { effort ('low', 'medium' ou 'high'), effortRelance (réflexion du nouvel essai, basse
+    // par défaut), plusCourt (consigne ajoutée si la réponse est coupée), accepterCoupe (renvoyer une réponse coupée,
+    // même vide, au lieu d'une erreur : l'appelant s'en charge) }.
     // La limite de réponse est réduite pour que texte envoyé + limite restent sous PLAFOND_JETONS_REQUETE.
     // Si Groq signale une réponse coupée par la limite (« length »), un seul nouvel essai, réflexion basse et
     // réponse plus courte ; si elle est encore coupée, resultat.coupe = true (jamais en silence).
@@ -4295,7 +4322,7 @@
       options = options || {};
       var etat = travail.etat;
       var modele = etat.secours ? MODELE_RESUME_SECOURS : MODELE_RESUME;
-      var effort = relance ? 'low' : (options.effort || 'low');
+      var effort = relance ? (options.effortRelance || 'low') : (options.effort || 'low');
       var consignesEnvoyees = relance ? consignes + '\n\nIMPORTANT : une première réponse a dépassé la longueur permise. ' + (options.plusCourt || 'Sois nettement plus bref.') : consignes;
       var jetonsEntree = Math.ceil((consignesEnvoyees.length + contenu.length) / CARACTERES_PAR_JETON);
       var jetonsReponse = Math.max(JETONS_MIN_REPONSE, Math.min(jetonsMax, PLAFOND_JETONS_REQUETE - jetonsEntree));
@@ -4314,7 +4341,7 @@
         if (resultat.finDeReponse === 'length') {
           if (!relance) return appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle, options, true);
           resultat.coupe = true;
-          if (!resultat.texte) throw erreurTranscription('La réponse du modèle a été coupée par la limite de longueur (' + libelle + '). Réessaie.');
+          if (!resultat.texte && !options.accepterCoupe) throw erreurTranscription('La réponse du modèle a été coupée par la limite de longueur (' + libelle + '). Réessaie.');
         }
         return resultat;
       }, function (erreur) {
@@ -4462,7 +4489,7 @@
         var champ = document.createElement('textarea');
         champ.className = 'champ-intervenants';
         champ.setAttribute('aria-label', 'Intervenants');
-        champ.placeholder = 'Intervenants (facultatif), un par ligne : « Nom : rôle »\nex. Alain Finkielkraut : animateur';
+        champ.placeholder = 'Intervenants (facultatif), un par ligne : « Nom : rôle »\nex. Claude Askolovitch : invité, auteur de « Mes mains pleines de sang »';
         var rappel = document.createElement('p');
         rappel.className = 'infos rappel-intervenants';
         rappel.textContent = 'Pour un débat, indique les intervenants : le résumé sera bien plus fiable.';
@@ -4666,14 +4693,17 @@
             var travail = travailActuel;
             if (!intervenants.length) return texteEnvoye;
             var phrases = decouperPhrases(texteEnvoye);
-            var dejaCalcules = resultats[2] && resultats[2].toursDeParole && resultats[2].toursDeParole.empreinte === empreinteTours &&
-              resultats[2].toursDeParole.orateurs.length === phrases.length ? resultats[2].toursDeParole.orateurs : null;
+            // Tours déjà faits avec la méthode actuelle (une étiquette par phrase, étape 15.3) pour ce texte et cette liste :
+            // réutilisés. Ceux de la v18 (plages « début-fin ») sont refaits.
+            var sauves = resultats[2] && resultats[2].toursDeParole;
+            var dejaCalcules = sauves && sauves.methode === METHODE_TOURS && sauves.empreinte === empreinteTours &&
+              sauves.orateurs.length === phrases.length ? sauves.orateurs : null;
             return (dejaCalcules ? Promise.resolve(dejaCalcules) : calculerTours(phrases, intervenants, travail)).then(function (orateurs) {
               etiquetage = {
                 repris: !!dejaCalcules,
                 repliques: 0,
                 phrasesInconnues: orateurs.filter(function (o) { return o < 0; }).length,
-                phrasesNonCouvertes: etat.toursNonCouverts || 0,
+                phrasesManquantes: dejaCalcules ? (sauves.phrasesManquantes || 0) : (etat.phrasesManquantes || 0),
                 phrases: phrases.length
               };
               var etiquete = texteEtiquete(phrases, orateurs, intervenants);
@@ -4681,7 +4711,12 @@
               etiquetage.texte = etiquete;
               if (!dejaCalcules) {
                 Promise.resolve(promesseEntree).then(function (id) {
-                  if (id) return mettreAJourEntree(id, { toursDeParole: { empreinte: empreinteTours, orateurs: orateurs } });
+                  if (id) return mettreAJourEntree(id, { toursDeParole: {
+                    methode: METHODE_TOURS, empreinte: empreinteTours, date: Date.now(), intervenants: intervenants,
+                    codes: codesIntervenants(intervenants), orateurs: orateurs, phrasesManquantes: etat.phrasesManquantes || 0,
+                    // Réponses brutes de la passe, gardées pour l'export même quand les tours sont réutilisés.
+                    appels: travail.journal.filter(function (a) { return /^tours de parole/.test(a.role); })
+                  } });
                 }).catch(function () {});
               }
               return etiquete;
@@ -4705,7 +4740,7 @@
           if (etiquetage) {
             resume.texteEtiquete = etiquetage.texte;
             resume.toursDeParole = { repris: etiquetage.repris, phrases: etiquetage.phrases, repliques: etiquetage.repliques,
-              phrasesInconnues: etiquetage.phrasesInconnues, phrasesNonCouvertes: etiquetage.phrasesNonCouvertes };
+              phrasesInconnues: etiquetage.phrasesInconnues, phrasesManquantes: etiquetage.phrasesManquantes };
           }
           if (resultat.morceaux) resume.morceaux = resultat.morceaux;
           if (resultat.detailModeles) resume.detailModeles = resultat.detailModeles;
@@ -4734,10 +4769,13 @@
           travailActuel = null;
           boutonsActifs(true);
           var texteErreur = erreur.messageUtilisateur || ('Erreur inattendue : ' + erreur.message);
-          var faits = etatLong ? etatLong.morceaux.filter(function (m) { return m; }).length +
-            (etatLong.tours || []).filter(function (t) { return t; }).length : 0;
-          if (faits) {
-            texteErreur += ' Tranches déjà résumées : ' + faits + ' (gardées). Appuie sur « Reprendre le résumé » pour continuer sans les refaire.';
+          var phrasesEtiquetees = etatLong && Array.isArray(etatLong.orateurs) ? etatLong.orateurs.filter(function (o) { return o !== null && o !== undefined; }).length : 0;
+          var faits = etatLong ? etatLong.morceaux.filter(function (m) { return m; }).length : 0;
+          if (faits || phrasesEtiquetees) {
+            texteErreur += (faits ? ' Tranches déjà résumées : ' + faits + ' (gardées).' : '') +
+              (phrasesEtiquetees ? ' Phrases déjà étiquetées (tours de parole) : ' + phrasesEtiquetees + ' (gardées).' : '') +
+              ' Appuie sur « Reprendre le résumé » pour continuer sans les refaire.';
+            faits = faits || phrasesEtiquetees;
           }
           afficherMessageDans(message, texteErreur, 'erreur');
           afficher(precedent);
@@ -5650,6 +5688,20 @@
             appels: entree.resume.appels || null
           } : null,
           intervenantsSaisis: entree.intervenants || null,
+          // Tours de parole gardés avec l'entrée : méthode, codes, réponses brutes de la passe, et l'étiquette de chaque phrase.
+          toursDeParole: entree.toursDeParole ? (function (tours) {
+            var phrases = decouperPhrases(texteEnvoyeAuResume(entree.texte || ''));
+            var codes = tours.codes || [];
+            return {
+              methode: tours.methode || 1, date: tours.date ? new Date(tours.date).toISOString() : null,
+              intervenants: tours.intervenants || null, codes: codes, phrasesManquantes: tours.phrasesManquantes || 0,
+              appels: tours.appels || null,
+              etiquettes: phrases.length === tours.orateurs.length ? phrases.map(function (phrase, k) {
+                var o = tours.orateurs[k];
+                return { n: k + 1, code: o >= 0 ? (codes[o] || String(o)) : '?', phrase: phrase };
+              }) : null
+            };
+          })(entree.toursDeParole) : null,
           appels: diagnostic ? diagnostic.appels : []
         };
         var d = new Date(entree.date);

@@ -42,6 +42,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 14 septies | Phrase d'extrait à cheval sur la fin du trou gardée (chevauchement et continuité), répétitions retirées sans tenir compte des élisions, phrases insérées groupées à la place du trou ; transcription validée sur le débat radio |
 | 15 | Canevas de résumé (Réunion, Conférence, Débat / émission, et canevas créés) dans Réglages ; choix au moment du résumé ; appliqués au résumé long ; repères remplacés par « [...] » ; résumé et canevas dans l'export de diagnostic |
 | 15.1 | Liste de canevas au-dessus de « Refaire le résumé » ; plus de retour en haut à chaque tranche d'un résumé long ; écran, entrée et position rétablis si Android recharge la page |
+| 15.2 | Champ « Intervenants », passe « tours de parole » (plages), réflexion moyenne pour le débat, citation exacte des chiffres, réponses jamais coupées en silence, appels du résumé dans l'export ; testée en réel : 3 intervenants, synthèse complète, Mossoul juste, mais étiquetage juste à 51 % seulement |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -160,9 +161,7 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 **Test réel** : sur le téléphone, débat de 51 min, canevas « Débat / émission », puis export de diagnostic.
 
-## Étapes à venir
-
-### 15.2 — Qui parle : intervenants et tours de parole — **pull request en cours**
+### Étape 15.2 — Qui parle : intervenants et tours de parole
 **Constat** (test réel du canevas Débat / émission, export v17) : la forme est bonne, mais le fond est faux, car le modèle ne sait pas qui parle.
 - 10 intervenants au lieu de 3, avec des variantes d'orthographe.
 - L'animateur est classé « sans prise de parole ».
@@ -218,6 +217,50 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 - Export complet.
 
 **Test réel** : sur le téléphone, avec la liste « Alain Finkielkraut : animateur / Claude Askolovitch : invité / Michaël Prazan : invité ».
+
+## Étapes à venir
+
+### 15.3 — Tours de parole : une étiquette par phrase — **pull request en cours**
+**Mesure de la 15.2** (export 20 h 37, comparé à la référence des tours de parole établie à la lecture : A = Alain Finkielkraut, C = Claude Askolovitch, M = Michaël Prazan) :
+- **51 % de phrases justes** (225 sur 442 ; 54 % hors passages incertains) ;
+- 18 changements d'orateur retrouvés sur 36 ;
+- 33 répliques au lieu de 37.
+
+Les changements posés étaient presque toujours au bon endroit, mais la moitié manquait : des blocs entiers passaient à l'orateur voisin (« Nous n'existerons pas sans l'autre » à Prazan ; « C'est bien pire que ça » à Askolovitch ; Bruteau et Courtois, le Mucem à Askolovitch). Le format en plages (« début-fin : Nom ») laissait le modèle glisser sur de longs blocs.
+
+**Fait :**
+- **Une étiquette par phrase** : une ligne « n CODE » pour chaque phrase, avec des codes d'une lettre (A, C, M… d'après les noms ; « ? » = inconnu). Une phrase sans ligne devient « ? », sans hériter de la précédente, et elle est comptée.
+- **Fenêtres de 80 phrases** :
+  - les 10 phrases d'avant sont fournies avec leurs étiquettes déjà décidées ;
+  - les 5 phrases d'après sont fournies sans étiquette (contexte seulement) ;
+  - le début et la fin de l'enregistrement sont signalés.
+- **Réflexion haute** pour la seule passe des tours de parole. Si la réponse est coupée, un nouvel essai en réflexion moyenne ; si elle l'est encore, la fenêtre est partagée en deux (une fois).
+- **Rôles enrichis** (« Claude Askolovitch : invité, auteur de « Mes mains pleines de sang » ») transmis tels quels à la passe. Les répliques sont étiquetées par le nom seul, les rôles restant dans les consignes.
+- **Consigne de la passe** : une citation lue à voix haute reste dans la réplique de celui qui la lit. Elle rappelle aussi de vérifier chaque phrase sans prolonger un orateur par habitude.
+- **Consigne de résumé** : citer, rapporter, lire ou résumer une idée pour la critiquer, la réfuter ou s'en indigner n'est pas la soutenir ; écrire « X cite l'idée que … pour la dénoncer ».
+- **Export de diagnostic** : l'étiquette de chaque phrase, les codes, et les réponses brutes de la passe (gardées avec l'entrée, donc présentes même quand les tours sont réutilisés).
+- Les tours de parole de la v18 (plages) ne sont pas réutilisés : ils sont refaits avec la nouvelle méthode.
+- Version 15.3 (v19).
+
+**Coût et durée de la nouvelle passe sur le débat** (452 phrases, 6 fenêtres) :
+- entrée mesurée : 2 700 à 3 900 jetons par fenêtre ;
+- sortie estimée : environ 350 jetons d'étiquettes, plus 2 000 à 3 500 jetons de réflexion haute ;
+- soit **6 appels, environ 35 000 à 44 000 jetons, environ 6 à 7 min** (un appel par minute environ, avec la limite de 8 000 jetons/min) ;
+- avec le résumé Débat / émission ensuite (45 000 à 49 000 jetons, 7 à 9 min), un premier résumé complet coûte **environ 80 000 à 93 000 jetons, environ 14 à 16 min**, soit 2 par jour avec 200 000 jetons/jour ;
+- un nouvel essai ou un partage de fenêtre ajoute 1 ou 2 appels.
+
+**Objectif à mesurer sur le prochain export** (même script de mesure) : au moins 85 % de phrases justes et au moins 30 changements d'orateur retrouvés sur 36.
+
+**Tests automatiques** (Chromium, fausse API, texte réel du débat) : 21 vérifications.
+- Même découpage en 452 phrases que la mesure.
+- Fenêtres 1-80, …, 401-452, avec 10 phrases étiquetées avant et 5 après.
+- Codes et rôles enrichis transmis.
+- Réflexion haute, nouvel essai en moyenne, partage en deux (81-120 et 121-160).
+- Aucune requête au-delà de 7 600 jetons.
+- Ligne oubliée → « ? » comptée.
+- Export complet, y compris quand les tours sont réutilisés.
+- La fausse API répondant avec la référence, la mesure sur l'export retrouve 441 phrases justes sur 442 (la ligne volontairement oubliée) et 36 changements sur 36 : la chaîne restitue fidèlement les étiquettes du modèle.
+- Non-régression : 15.2 (32 vérifications adaptées au nouveau format), 15 (42) et 15.1 (8).
 
 ### 15 ter — Noms et mots à reconnaître
 Champ « Noms et mots à reconnaître » dans Réglages (noms propres, sigles, termes techniques), envoyé à Whisper comme indice dans le `prompt`.
