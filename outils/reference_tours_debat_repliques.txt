@@ -1,0 +1,48 @@
+Reference des tours de parole - debat "Repliques" (51 min), etablie a la lecture du texte
+A = Alain Finkielkraut (animateur) ; C = Claude Askolovitch (invite) ; M = Michael Prazan (invite)
+Chaque ligne : orateur | debut de la replique -> fin de la replique (approximatif)
+Les passages marques (?) sont incertains.
+
+A | "Me decouvrant vieux juif coupable..." (lecture de l'incipit) -> "Claude Asklovitch donc."
+C | "Dans la phrase suivante et dans le paragraphe suivant..." -> "...c'etait poser des mots."
+A | "Michael Prasant, votre reaction, justement ?"
+M | "Peu ou prou, je viens des memes lieux..." -> "...Je me suis identifie a tant de choses qu'il y a dans son livre."
+C | "Mais pourquoi vous avez ete heurte par les premieres lignes que j'ai..."
+M | "Eh bien, moi, je n'ai pas les mains pleines de sang..." -> "...sans considerer le Hamas."
+A | "Donc je reviens tout de suite a une question essentielle..." -> "...exhibe par ceux qui l'ont perpetre. Claude Ascolovitch."
+C | "Je ne parle pas de culpabilite, je parle de responsabilite..." -> "...amener le marechal Petain au pouvoir."
+A | "Oui, la divine surprise c'etait Petain..." (?)
+C | "Absolument, c'etait Petain, bien sur. Mais par la defaite..." -> "...quand les massacres du Hamas s'arretent."
+A | "C'est vrai. Michael Prasant, quelle est pour vous la signification du 7 octobre ?..."
+M | "La signification, vous savez..." -> "...c'est exactement ce qui s'est produit."
+A | "Mais un retour de l'antisemitisme, en meme temps, l'Europe n'est pas comptable..." -> "...la question palestinienne."
+C | "Je vais repondre a cote, mais pas a cote..." -> "...Tout a l'heure, Michael, je crois que vous avez dit que l'autre etait le Hamas. Non, l'autre, au sens de Levinas, l'autre est le palestinien."
+A | "Vieux debat que vous avez eu avec Levinas aussi." (?)
+C | "Nous n'existerons pas sans l'autre..." -> "...J'adorais le gauchiste que vous etiez Alain."
+A | "D'abord, ecoutez, j'ai ete gauchiste comme tout le monde..." -> "...ce gauchisme, personnellement, me desole."
+C | "J'aurais pas du lancer la-dessus. On peut parler de ca."
+A | "Non, non, mais je ferme la parenthese."
+C | "Non, non, parce que c'est interessant. Mais bien evidemment, la Palestine devenait une cause mondiale..." -> "...De ceux-la, je ne me console pas."
+A | "Et vous, Mickael Prasant ?"
+M | "Ecoutez, moi, je ne peux pas m'identifier a des bouffons grimacants..." -> "...donc c'est assez complique."
+A | "Non, mais moi je vous demanderais a tous les deux... l'accusation de sionistes genocidaires..." -> "Commencons par vous..."
+M | "En realite, sioniste genocidaire est un pleonasme..." -> "...expulses, injuries, tabasses."
+A | "Alors, justement, sur cette question du genocide... Erri De Luca... Bruteau et Courtois... population multipliee par sept..." -> "...Claude Escalovitch."
+C | "On peut parler de ce qui se passe a Gaza sans employer le mot genocide..." -> "...un mot qui fait ecran entre ce qui s'est passe a Gaza et nous."
+M | "C'est bien pire que ca. Ce mot n'est pas utilise de maniere anodine..." (Durban, tunnels du Hamas, Mossoul) -> "...une guerre asymetrique en milieu urbain"
+A | "J'ajoute que Claude Ascolovitch, qu'apres le 7 octobre... explosion des actes antisemites..." -> "...porteur de mort, en quelque sorte, [Claude Askolovitch]."
+C | "Ce qui est porteur de mort, c'est la guerre..." (Leibovitz, Rabin, Elias Sanbar) -> "...on ne se guerit pas de l'espoir."
+A | "C'est vrai, vous avez raison, Claude Ascolovitch... (Pierre Lurcat, 'pas de civils innocents a Gaza' cite pour le denoncer)..." -> "...Alors comment affronter les deux realites a la fois, Michael Prasad ?"
+M | "Moi j'aimerais dire trois choses a ce sujet..." (12 plans de paix, genocide dans le debat israelien, innocents) -> "...me repugne."
+A | "Oui, 'il n'y a pas de civils innocents a Gaza', c'est quand meme une phrase... absolument repugnante. ... elections... 19 deputes arabes..." -> "...elles vous donnaient de l'espoir, [Claude Askolovitch]."
+C | "Je pense que cela ferait le plus grand bien a l'Etat d'Israel d'avoir des ministres arabes..." -> "...je ne vais pas oublier votre dernier bouquin Alain, parlez de ca. Donc, nous n'effacerons pas..." (?)
+A | "Mais le 7 octobre est quelque chose qu'on nous a fait... C'est pas pour autant qu'il doit etre banalise." (?)
+C | "Je n'ai pas parle de banalisation... c'est de devenir des massacreurs... vient de cela." (?)
+A | "Mais la banalisation du 7 octobre, elle est en cours... Mucem... Mamdani... Mais vous, Mickael Prasant, que pensez-vous des elections israeliennes ?..."
+M | "Je ne sais pas, en realite je ne sais pas..." -> fin (partis arabes, condition de reconnaissance d'Israel)
+
+Pieges notables :
+• "Tout a l'heure, Michael... Non, l'autre, au sens de Levinas, l'autre est le palestinien" : c'est Askolovitch qui parle, il s'adresse a Michael.
+• Le passage sur Pierre Lurcat ("pas de civils innocents a Gaza") est cite par l'animateur pour le DENONCER, pas pour le soutenir.
+• Les chiffres de Bruteau et Courtois, la citation d'Erri De Luca et les "19 deputes arabes" sont de l'animateur.
+• "Un habitant sur cinq n'est pas juif la-bas" : Askolovitch, a propos d'Israel (pas de Gaza).

@@ -252,6 +252,8 @@
     }
     .titre-detail { margin: 8px 0 4px; font-size: 20px; }
     .sous-titre { font-size: 14px; }
+    .bloc-voix { margin-top: 12px; }
+    .bloc-voix .infos { margin-top: 6px; }
     .ligne-case { display: flex; gap: 12px; align-items: flex-start; margin-top: 24px; line-height: 1.4; cursor: pointer; }
     .ligne-case input { width: 22px; height: 22px; margin: 0; flex-shrink: 0; }
 
@@ -486,6 +488,19 @@
 
       <p id="message-reglages" class="message" role="status"></p>
 
+      <label for="champ-cle-gladia" class="etiquette">Clé API Gladia (facultatif)</label>
+      <p class="infos">Sert seulement à « Reconnaître les voix » d'un débat ou d'une émission (canevas Débat / émission). Elle reste sur ce téléphone et n'est envoyée qu'à Gladia.</p>
+      <div class="ligne-champ">
+        <input id="champ-cle-gladia" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="clé Gladia">
+        <button type="button" id="bouton-afficher-cle-gladia" class="bouton-secondaire">Afficher</button>
+      </div>
+      <div class="groupe-boutons">
+        <button type="button" id="bouton-enregistrer-cle-gladia" class="bouton-principal">Enregistrer la clé</button>
+        <button type="button" id="bouton-tester-cle-gladia" class="bouton-secondaire">Tester la clé</button>
+        <button type="button" id="bouton-effacer-cle-gladia" class="bouton-secondaire">Effacer la clé</button>
+      </div>
+      <p id="message-reglages-gladia" class="message" role="status"></p>
+
       <label class="etiquette">Écran</label>
       <label class="ligne-case" for="case-anti-veille">
         <input type="checkbox" id="case-anti-veille" checked>
@@ -551,7 +566,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.4 bis (v21)';
+    var VERSION_APPLI = '15.5a (v22)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -718,6 +733,64 @@
     });
 
     champCleGroq.value = lireCleGroq();
+
+    // ---------- Réglages : clé API Gladia (étape 15.5a, facultative) ----------
+    // Même principe que la clé Groq : stockée uniquement dans le navigateur de l'appareil.
+    var NOM_STOCKAGE_CLE_GLADIA = 'transcripteur_cle_gladia';
+    var URL_API_GLADIA = 'https://api.gladia.io';
+    var champCleGladia = document.getElementById('champ-cle-gladia');
+    var messageReglagesGladia = document.getElementById('message-reglages-gladia');
+
+    function lireCleGladia() {
+      try { return localStorage.getItem(NOM_STOCKAGE_CLE_GLADIA) || ''; }
+      catch (erreur) { return ''; }
+    }
+
+    function messageGladiaInjoignable() {
+      return navigator.onLine
+        ? 'Gladia injoignable depuis l\'appli : soit le navigateur refuse l\'appel direct (Gladia n\'accepte pas les appels venant d\'une page web), soit Gladia ne répond pas. Si « Tester la clé » dans Réglages donne la même chose, c\'est l\'appel direct qui est refusé.'
+        : 'Pas de connexion internet.';
+    }
+
+    // Vérifie la clé et, surtout, que Gladia accepte un appel direct depuis le navigateur (sans audio, sans quota).
+    function testerCleGladia() {
+      var cle = champCleGladia.value.trim() || lireCleGladia();
+      if (!cle) { afficherMessageDans(messageReglagesGladia, 'Saisis d\'abord ta clé Gladia.', 'erreur'); return; }
+      if (!navigator.onLine) { afficherMessageDans(messageReglagesGladia, 'Pas de connexion internet.', 'erreur'); return; }
+      afficherMessageDans(messageReglagesGladia, 'Test en cours…', '');
+      fetch(URL_API_GLADIA + '/v2/pre-recorded?limit=1', { headers: { 'x-gladia-key': cle } }).then(function (reponse) {
+        if (reponse.ok) afficherMessageDans(messageReglagesGladia, 'Clé valide. Gladia répond bien depuis l\'appli (appel direct accepté).', 'succes');
+        else if (reponse.status === 401 || reponse.status === 403) afficherMessageDans(messageReglagesGladia, 'Clé refusée par Gladia (code ' + reponse.status + '). Vérifie-la.', 'erreur');
+        else afficherMessageDans(messageReglagesGladia, 'Gladia répond depuis l\'appli (appel direct accepté), mais avec une erreur (code ' + reponse.status + ').', 'erreur');
+      }).catch(function () {
+        afficherMessageDans(messageReglagesGladia, messageGladiaInjoignable(), 'erreur');
+      });
+    }
+
+    document.getElementById('bouton-afficher-cle-gladia').addEventListener('click', function () {
+      var masque = champCleGladia.type === 'password';
+      champCleGladia.type = masque ? 'text' : 'password';
+      this.textContent = masque ? 'Masquer' : 'Afficher';
+    });
+    document.getElementById('bouton-enregistrer-cle-gladia').addEventListener('click', function () {
+      var cle = champCleGladia.value.trim();
+      if (!cle) { afficherMessageDans(messageReglagesGladia, 'Le champ est vide.', 'erreur'); return; }
+      try {
+        localStorage.setItem(NOM_STOCKAGE_CLE_GLADIA, cle);
+        afficherMessageDans(messageReglagesGladia, 'Clé Gladia enregistrée sur ce téléphone.', 'succes');
+      } catch (erreur) {
+        afficherMessageDans(messageReglagesGladia, 'Impossible d\'enregistrer la clé (navigation privée ?).', 'erreur');
+      }
+      if (typeof cadresResume !== 'undefined') cadresResume.forEach(function (cadre) { cadre.majBoutonResumer(); });
+    });
+    document.getElementById('bouton-tester-cle-gladia').addEventListener('click', testerCleGladia);
+    document.getElementById('bouton-effacer-cle-gladia').addEventListener('click', function () {
+      try { localStorage.removeItem(NOM_STOCKAGE_CLE_GLADIA); } catch (erreur) {}
+      champCleGladia.value = '';
+      afficherMessageDans(messageReglagesGladia, 'Clé Gladia effacée de ce téléphone.', 'succes');
+      if (typeof cadresResume !== 'undefined') cadresResume.forEach(function (cadre) { cadre.majBoutonResumer(); });
+    });
+    champCleGladia.value = lireCleGladia();
 
     // ---------- Enregistrement au micro ----------
     var enregistreurAudio = null;   // l'objet MediaRecorder en cours
@@ -1791,7 +1864,7 @@
           }).then(function (resultat) {
             return {
               texte: resultat.texte,
-              diagnostic: { appels: appels, passagesSignales: resultat.signales, passagesRecuperes: resultat.recuperes }
+              diagnostic: { appels: appels, passagesSignales: resultat.signales, passagesRecuperes: resultat.recuperes, minutage: resultat.minutage || [] }
             };
           })
         : transcrireParMorceaux(fichierAudio, nomFichier, suivi, passagesMuets || []);
@@ -2398,6 +2471,8 @@
     // - signales : passages restés suspects, [{ debut, fin, raisons, texte }] (secondes dans l'enregistrement) ;
     // - texteContexte : texte sain à la fin du morceau (après le dernier passage abîmé), sans repères,
     //   seul utilisable comme contexte pour le morceau suivant ; coupeContexte : vrai s'il y avait un passage abîmé.
+    function arrondiMinutage(secondes) { return Math.round((secondes || 0) * 100) / 100; }
+
     function nettoyerTranscription(donnees, passagesMuets, decalage, signales) {
       var passages = passagesMuets || [];
       var segments = donnees && Array.isArray(donnees.segments) ? donnees.segments : null;
@@ -2407,6 +2482,7 @@
         var seulAbime = estTexteAbime(texteSeul);
         return {
           texte: texteSeul,
+          minutage: texteSeul ? [[arrondiMinutage(decalage), arrondiMinutage(decalage + (typeof donnees.duration === 'number' ? donnees.duration : 0)), texteSeul]] : [],
           texteContexte: seulAbime ? '' : texteSeul,
           coupeContexte: seulAbime,
           abimes: seulAbime ? [{ debut: decalage, fin: decalage, texte: texteSeul.slice(0, 200) }] : [],
@@ -2467,6 +2543,11 @@
       elements.sort(function (a, b) { return a.temps - b.temps; });
       return {
         texte: elements.map(function (e) { return e.texte; }).join(' ').trim(),
+        // Minutage de chaque élément du texte, dans le même ordre : [début, fin, texte] en secondes depuis le début de
+        // l'enregistrement (phrases d'extraits comprises, après toutes les réparations). Sert au recoupement avec les voix.
+        minutage: elements.filter(function (e) { return e.texte; }).map(function (e) {
+          return [arrondiMinutage(e.temps), arrondiMinutage(typeof e.fin === 'number' ? e.fin : e.temps), e.texte];
+        }),
         texteContexte: contexte.join(' ').trim(),
         coupeContexte: abimes.length > 0,
         abimes: abimes,
@@ -2914,13 +2995,14 @@
         function traiterMorceau(index) {
           if (index >= morceaux.length) {
             var texteFinal = textePartielDecoupe();
-            var signales = [], recuperes = [];
+            var signales = [], recuperes = [], minutage = [];
             travailDecoupe.resultats.forEach(function (r) {
               if (!r) return;
               signales = signales.concat(r.signales || []);
               recuperes = recuperes.concat(r.recuperes || []);
+              if (r.texte) minutage = minutage.concat(r.minutage || []);
             });
-            var diagnostic = { appels: travailDecoupe.appels, passagesSignales: signales, passagesRecuperes: recuperes };
+            var diagnostic = { appels: travailDecoupe.appels, passagesSignales: signales, passagesRecuperes: recuperes, minutage: minutage };
             travailDecoupe = null; // libère la mémoire
             return { texte: texteFinal, diagnostic: diagnostic };
           }
@@ -4506,6 +4588,174 @@
       }).join('\n\n');
     }
 
+    // ---------- Reconnaissance des voix par Gladia (étape 15.5a, sonde) ----------
+    // Envoi de l'audio (POST /v2/upload), demande de transcription avec séparation des voix (POST /v2/pre-recorded),
+    // attente du résultat (GET /v2/pre-recorded/{id}), puis suppression chez Gladia dès réception (DELETE).
+    // La réponse brute est gardée pour l'export de diagnostic ; elle n'est pas encore utilisée par le résumé (15.5b).
+    var TAILLE_MAX_GLADIA = 1000 * 1024 * 1024;   // octets : limite de Gladia par fichier
+    var DUREE_MAX_GLADIA = 135 * 60;              // secondes : limite de Gladia par fichier
+    var ATTENTE_ENTRE_SONDAGES_GLADIA = 5000;     // ms
+    var ATTENTE_MAX_GLADIA = 45 * 60 * 1000;      // ms : au-delà, on arrête d'attendre (le travail est supprimé chez Gladia)
+    var DELAI_MAX_ENVOI_GLADIA = 30 * 60 * 1000;  // ms : envoi de l'audio
+    var AVERTISSEMENT_GLADIA = 'À réserver aux contenus publics (émissions, conférences) : avec l\'offre gratuite, Gladia peut utiliser l\'audio pour améliorer ses modèles.';
+
+    function erreurGladia(statut, corps, etape) {
+      var donnees = null;
+      try { donnees = JSON.parse(corps); } catch (e) {}
+      var detail = donnees && (donnees.message || (donnees.error && (donnees.error.message || donnees.error))) || '';
+      if (typeof detail !== 'string') detail = JSON.stringify(detail);
+      var message;
+      if (statut === 401 || statut === 403) message = 'Clé refusée par Gladia (code ' + statut + '). Vérifie-la dans Réglages.';
+      else if (statut === 413) message = 'Fichier trop gros pour Gladia (1 000 Mo au maximum).';
+      else if (statut === 429) message = 'Gladia refuse pour l\'instant (limite ou quota atteint, code 429)' + (detail ? ' : ' + detail : '.');
+      else message = 'Erreur Gladia pendant ' + etape + ' (code ' + statut + ')' + (detail ? ' : ' + detail : '.');
+      var erreur = erreurTranscription(message);
+      erreur.statut = statut;
+      erreur.corps = (corps || '').slice(0, 2000);
+      return erreur;
+    }
+
+    function erreurGladiaInjoignable() {
+      var erreur = erreurTranscription(messageGladiaInjoignable());
+      erreur.injoignable = true;
+      return erreur;
+    }
+
+    // Envoi de l'audio avec suivi de la progression (XMLHttpRequest : fetch ne donne pas l'avancement d'un envoi).
+    function envoyerAudioGladia(fichier, nom, cle, progression) {
+      return new Promise(function (resoudre, rejeter) {
+        var xhr = new XMLHttpRequest();
+        xhr.open('POST', URL_API_GLADIA + '/v2/upload');
+        xhr.setRequestHeader('x-gladia-key', cle);
+        xhr.timeout = DELAI_MAX_ENVOI_GLADIA;
+        xhr.upload.onprogress = function (e) { if (e.lengthComputable) progression(e.loaded / e.total); };
+        xhr.onload = function () {
+          if (xhr.status >= 200 && xhr.status < 300) {
+            try { resoudre(JSON.parse(xhr.responseText)); } catch (e) { rejeter(erreurTranscription('Réponse illisible de Gladia après l\'envoi de l\'audio.')); }
+          } else {
+            rejeter(erreurGladia(xhr.status, xhr.responseText, 'l\'envoi de l\'audio'));
+          }
+        };
+        xhr.onerror = function () { rejeter(erreurGladiaInjoignable()); };
+        xhr.ontimeout = function () { rejeter(erreurTranscription('Envoi de l\'audio à Gladia trop long (plus de 30 min). Connexion trop lente ?')); };
+        var formulaire = new FormData();
+        formulaire.append('audio', fichier, nom || fichier.name || 'audio');
+        xhr.send(formulaire);
+      });
+    }
+
+    function appelGladia(methode, chemin, cle, corps, etape) {
+      var options = { method: methode, headers: { 'x-gladia-key': cle } };
+      if (corps) { options.headers['Content-Type'] = 'application/json'; options.body = JSON.stringify(corps); }
+      return fetch(URL_API_GLADIA + chemin, options).catch(function () { throw erreurGladiaInjoignable(); }).then(function (reponse) {
+        return reponse.text().then(function (texte) {
+          if (!reponse.ok) throw erreurGladia(reponse.status, texte, etape);
+          try { return texte ? JSON.parse(texte) : {}; } catch (e) { return { texteBrut: texte }; }
+        });
+      });
+    }
+
+    // Paramètres de la demande : français, séparation des voix ; avec une liste d'intervenants, au moins autant de voix
+    // (et 2 de plus au plus : jingles, extraits diffusés…).
+    function parametresGladia(audioUrl, nombreIntervenants) {
+      var configuration = nombreIntervenants >= 2
+        ? { min_speakers: nombreIntervenants, max_speakers: nombreIntervenants + 2 }
+        : {};
+      return { audio_url: audioUrl, diarization: true, diarization_config: configuration,
+        language_config: { languages: ['fr'], code_switching: false } };
+    }
+
+    // Tout le parcours. suivi(message) : avancement. Renvoie (promesse) la fiche gardée pour le diagnostic.
+    // La suppression chez Gladia est tentée dès qu'une transcription a été créée, même si l'attente échoue.
+    function reconnaitreVoixGladia(fichier, nom, nombreIntervenants, suivi) {
+      var cle = lireCleGladia();
+      if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé Gladia dans Réglages.'));
+      if (!navigator.onLine) return Promise.reject(erreurTranscription('Pas de connexion internet.'));
+      if (fichier.size > TAILLE_MAX_GLADIA) return Promise.reject(erreurTranscription('Fichier trop gros pour Gladia (' + formaterOctets(fichier.size) + ', 1 000 Mo au maximum).'));
+      var fiche = { versionAppli: VERSION_APPLI, lanceLe: Date.now(), fichier: nom || fichier.name || '', tailleOctets: fichier.size, etapes: [] };
+      var idGladia = null;
+      var debut = Date.now();
+      suivi('Gladia : envoi de l\'audio (' + formaterOctets(fichier.size) + ')…');
+      return envoyerAudioGladia(fichier, nom, cle, function (part) {
+        suivi('Gladia : envoi de l\'audio… ' + Math.round(part * 100) + ' %');
+      }).then(function (envoi) {
+        fiche.etapes.push({ etape: 'envoi', dureeMs: Date.now() - debut, reponse: envoi });
+        var audioUrl = envoi.audio_url;
+        if (!audioUrl) throw erreurTranscription('Gladia n\'a pas renvoyé l\'adresse de l\'audio envoyé.');
+        var duree = envoi.audio_metadata && envoi.audio_metadata.audio_duration;
+        if (duree && duree > DUREE_MAX_GLADIA) throw erreurTranscription('Audio trop long pour Gladia (' + formaterDureeLongue(duree) + ', 2 h 15 au maximum).');
+        fiche.parametres = parametresGladia(audioUrl, nombreIntervenants);
+        suivi('Gladia : demande de reconnaissance des voix…');
+        return appelGladia('POST', '/v2/pre-recorded', cle, fiche.parametres, 'la demande de transcription');
+      }).then(function (demande) {
+        fiche.etapes.push({ etape: 'demande', reponse: demande });
+        idGladia = demande.id;
+        fiche.idGladia = idGladia;
+        if (!idGladia) throw erreurTranscription('Gladia n\'a pas renvoyé de numéro de transcription.');
+        var debutAttente = Date.now();
+        var echecsReseau = 0;
+        function sonder() {
+          return new Promise(function (r) { setTimeout(r, ATTENTE_ENTRE_SONDAGES_GLADIA); }).then(function () {
+            return appelGladia('GET', '/v2/pre-recorded/' + encodeURIComponent(idGladia), cle, null, 'l\'attente du résultat');
+          }).then(function (etat) {
+            echecsReseau = 0;
+            var statut = etat.status || '?';
+            if (statut === 'done') return etat;
+            if (statut === 'error') {
+              fiche.etapes.push({ etape: 'erreur', reponse: etat });
+              throw erreurTranscription('Gladia n\'a pas pu traiter l\'audio' + (etat.error_code ? ' (code ' + etat.error_code + ')' : '') + '.');
+            }
+            if (Date.now() - debutAttente > ATTENTE_MAX_GLADIA) throw erreurTranscription('Gladia n\'a pas fini au bout de 45 min : abandon.');
+            suivi('Gladia : traitement en cours (' + (statut === 'queued' ? 'en file d\'attente' : 'reconnaissance') + ', ' +
+              formaterAttente(Math.round((Date.now() - debutAttente) / 1000)) + ')…');
+            return sonder();
+          }, function (erreur) {
+            // Coupure passagère pendant l'attente : jusqu'à 3 nouveaux essais.
+            if (erreur.injoignable && ++echecsReseau <= 3) return sonder();
+            throw erreur;
+          });
+        }
+        return sonder();
+      }).then(function (resultat) {
+        fiche.termineLe = Date.now();
+        fiche.reponseBrute = resultat;
+        return supprimerChezGladia(idGladia, cle, fiche).then(function () { return fiche; });
+      }, function (erreur) {
+        fiche.erreur = erreur.messageUtilisateur || erreur.message;
+        var suite = idGladia ? supprimerChezGladia(idGladia, cle, fiche) : Promise.resolve();
+        return suite.then(function () { erreur.fiche = fiche; throw erreur; });
+      });
+    }
+
+    function supprimerChezGladia(idGladia, cle, fiche) {
+      return appelGladia('DELETE', '/v2/pre-recorded/' + encodeURIComponent(idGladia), cle, null, 'la suppression').then(function () {
+        fiche.suppression = { faite: true, le: Date.now() };
+      }, function (erreur) {
+        fiche.suppression = { faite: false, le: Date.now(), erreur: erreur.messageUtilisateur || erreur.message };
+      });
+    }
+
+    // Résumé lisible du résultat : nombre de voix, temps de parole et nombre de répliques de chacune.
+    function bilanVoixGladia(reponse) {
+      var transcription = reponse && reponse.result && reponse.result.transcription;
+      var repliques = transcription && Array.isArray(transcription.utterances) ? transcription.utterances : [];
+      var voix = {};
+      repliques.forEach(function (r) {
+        var v = voix[r.speaker] || (voix[r.speaker] = { voix: r.speaker, secondes: 0, repliques: 0 });
+        v.secondes += Math.max(0, (r.end || 0) - (r.start || 0));
+        v.repliques++;
+      });
+      var liste = Object.keys(voix).map(function (k) { return voix[k]; }).sort(function (a, b) { return b.secondes - a.secondes; });
+      return { repliques: repliques.length, voix: liste };
+    }
+
+    function texteBilanVoix(bilan) {
+      if (!bilan.repliques) return 'Gladia n\'a renvoyé aucune réplique.';
+      return bilan.voix.length + ' voix, ' + bilan.repliques + ' répliques : ' + bilan.voix.map(function (v) {
+        return 'voix ' + (Number(v.voix) + 1 || v.voix) + ' ' + formaterDureeComplete(Math.round(v.secondes));
+      }).join(', ') + '.';
+    }
+
     // Cadre Résumé d'un des trois écrans (Enregistrer, Importer, détail de l'Historique).
     // options : suffixe des identifiants, elementTexte (la transcription), lireSource, lirePassagesMuets,
     // lirePromesseEntree (numéro de l'entrée dans l'historique), occupe (transcription en cours ?).
@@ -4542,11 +4792,116 @@
       var intervenantsRefaire = creerChampIntervenants(choixCanevasRefaire);
       var minuteurIntervenants = null;
 
+      // « Reconnaître les voix (Gladia) » (étape 15.5a) : sous la liste des intervenants, pour le canevas Débat / émission,
+      // si une clé Gladia est enregistrée. Le résultat est gardé pour l'export ; il ne sert pas encore au résumé.
+      var blocVoix = document.createElement('div');
+      blocVoix.className = 'bloc-voix';
+      blocVoix.hidden = true;
+      var boutonVoix = document.createElement('button');
+      boutonVoix.type = 'button';
+      boutonVoix.className = 'bouton-secondaire';
+      boutonVoix.textContent = '🎙 Reconnaître les voix (Gladia)';
+      var avertissementVoix = document.createElement('p');
+      avertissementVoix.className = 'infos';
+      avertissementVoix.textContent = AVERTISSEMENT_GLADIA;
+      var messageVoix = document.createElement('p');
+      messageVoix.className = 'message';
+      messageVoix.setAttribute('role', 'status');
+      messageVoix.hidden = true;
+      var choixFichierVoix = document.createElement('input');
+      choixFichierVoix.type = 'file';
+      choixFichierVoix.accept = 'audio/*,video/*';
+      choixFichierVoix.hidden = true;
+      [boutonVoix, avertissementVoix, messageVoix, choixFichierVoix].forEach(function (el) { blocVoix.appendChild(el); });
+      intervenantsHaut.rappel.insertAdjacentElement('afterend', blocVoix);
+      var voixEnCours = false;
+
+      function majBlocVoix() {
+        blocVoix.hidden = !(choixCanevas.value === 'debat' && lireCleGladia() && options.elementTexte.textContent.trim()) && !voixEnCours && !messageVoix.textContent;
+        boutonVoix.disabled = voixEnCours;
+      }
+
       function majRappelIntervenants() {
         var videEtDebat = choixCanevas.value === 'debat' && !lireListeIntervenants(intervenantsHaut.champ.value).length;
         intervenantsHaut.rappel.hidden = !videEtDebat;
         intervenantsRefaire.rappel.hidden = !videEtDebat || choixCanevasRefaire.hidden;
         intervenantsRefaire.champ.hidden = choixCanevasRefaire.hidden;
+        majBlocVoix();
+      }
+
+      function lancerVoix(fichier, nom) {
+        if (voixEnCours) return;
+        var promesseEntree = options.lirePromesseEntree();
+        var nombre = lireListeIntervenants(intervenantsHaut.champ.value).length;
+        voixEnCours = true;
+        majBlocVoix();
+        activerAntiVeille('voix');
+        var suivi = function (texteSuivi) { afficherMessageDans(messageVoix, texteSuivi, ''); };
+        var garder = function (fiche) {
+          return Promise.resolve(promesseEntree).then(function (id) {
+            if (!id) return false;
+            return enregistrerVoixGladia(id, fiche).then(function () { return true; });
+          }).catch(function () { return false; });
+        };
+        reconnaitreVoixGladia(fichier, nom, nombre, suivi).then(function (fiche) {
+          return garder(fiche).then(function (garde) {
+            var texteFin = 'Voix reconnues : ' + texteBilanVoix(bilanVoixGladia(fiche.reponseBrute)) +
+              (fiche.suppression && fiche.suppression.faite ? ' Supprimé chez Gladia.' : ' ⚠ Suppression chez Gladia impossible (' +
+                (fiche.suppression ? fiche.suppression.erreur : '?') + ') : supprime-le dans ton espace Gladia.') +
+              (garde ? ' Résultat gardé pour l\'export de diagnostic (Historique) ; il ne sert pas encore au résumé.'
+                : ' ⚠ Résultat impossible à garder dans l\'historique.');
+            afficherMessageDans(messageVoix, texteFin, fiche.suppression && fiche.suppression.faite && garde ? 'succes' : 'erreur');
+          });
+        }).catch(function (erreur) {
+          if (erreur && erreur.fiche) garder(erreur.fiche);
+          var texteErreur = (erreur && erreur.messageUtilisateur) || ('Erreur inattendue : ' + (erreur && erreur.message ? erreur.message : String(erreur)));
+          if (erreur && erreur.fiche && erreur.fiche.suppression) {
+            texteErreur += erreur.fiche.suppression.faite ? ' (Supprimé chez Gladia.)' : ' ⚠ Suppression chez Gladia impossible : supprime-le dans ton espace Gladia.';
+          }
+          afficherMessageDans(messageVoix, texteErreur, 'erreur');
+        }).then(function () {
+          voixEnCours = false;
+          relacherAntiVeille('voix');
+          majBlocVoix();
+        });
+      }
+
+      boutonVoix.addEventListener('click', function () {
+        if (voixEnCours) return;
+        if (options.occupe() || enCours) { afficherMessageDans(messageVoix, 'Attends la fin de la transcription ou du résumé en cours.', 'erreur'); return; }
+        if (!lireCleGladia()) { afficherMessageDans(messageVoix, 'Ajoute ta clé Gladia dans Réglages.', 'erreur'); return; }
+        // Audio sans fichier gardé (par exemple une vidéo importée) : on demande le fichier d'origine.
+        if (!options.audioDisponible()) {
+          afficherMessageDans(messageVoix, 'L\'audio de cet enregistrement n\'est pas gardé dans l\'appli : choisis le fichier d\'origine (audio ou vidéo).', '');
+          choixFichierVoix.value = '';
+          choixFichierVoix.click();
+          return;
+        }
+        Promise.resolve(options.lireAudio()).then(function (audio) {
+          if (!audio || !audio.fichier) {
+            afficherMessageDans(messageVoix, 'Audio introuvable : choisis le fichier d\'origine.', '');
+            choixFichierVoix.value = '';
+            choixFichierVoix.click();
+            return;
+          }
+          lancerVoix(audio.fichier, audio.nom);
+        }).catch(function (erreur) {
+          afficherMessageDans(messageVoix, 'Lecture de l\'audio impossible : ' + (erreur && erreur.message ? erreur.message : erreur), 'erreur');
+        });
+      });
+      choixFichierVoix.addEventListener('change', function () {
+        var fichier = choixFichierVoix.files && choixFichierVoix.files[0];
+        if (fichier) lancerVoix(fichier, fichier.name);
+      });
+
+      // Voix déjà reconnues pour cette entrée (affiché à l'ouverture dans l'historique).
+      function signalerVoix(fiche) {
+        if (voixEnCours) return;
+        if (!fiche) { afficherMessageDans(messageVoix, '', ''); majBlocVoix(); return; }
+        afficherMessageDans(messageVoix, fiche.reponseBrute
+          ? 'Voix déjà reconnues le ' + formaterDateHeure(fiche.termineLe || fiche.lanceLe) + ' : ' + texteBilanVoix(bilanVoixGladia(fiche.reponseBrute)) + ' (dans l\'export de diagnostic).'
+          : 'Dernier essai Gladia (' + formaterDateHeure(fiche.lanceLe) + ') : ' + (fiche.erreur || 'pas abouti').replace(/\.$/, '') + '.', fiche.reponseBrute ? '' : 'erreur');
+        majBlocVoix();
       }
 
       function sauverIntervenants() {
@@ -4664,6 +5019,7 @@
         enCours = false;
         boutonsActifs(true);
         afficherMessageDans(message, '', '');
+        if (!voixEnCours) afficherMessageDans(messageVoix, '', '');
         boutonReprendre.hidden = true;
         afficher(null);
       }
@@ -4944,7 +5300,8 @@
         enCours: function () { return enCours; },
         majBoutonResumer: majBoutonResumer,
         definirIntervenants: definirIntervenants,
-        signalerInterruption: signalerInterruption
+        signalerInterruption: signalerInterruption,
+        signalerVoix: signalerVoix
       };
     }
 
@@ -4954,7 +5311,9 @@
       lireSource: function () { return infosDernierEnregistrement; },
       lirePassagesMuets: function () { return passagesMuetsDernierEnregistrement; },
       lirePromesseEntree: function () { return promesseEntreeEnregistrement; },
-      occupe: function () { return transcriptionEnCours; }
+      occupe: function () { return transcriptionEnCours; },
+      audioDisponible: function () { return !!audioEnregistre; },
+      lireAudio: function () { return audioEnregistre ? { fichier: audioEnregistre, nom: 'enregistrement.' + extensionPourFormat(audioEnregistre.type) } : null; }
     });
     var cadreResumeImport = creerCadreResume({
       suffixe: '-import',
@@ -4962,7 +5321,9 @@
       lireSource: function () { return infosImport; },
       lirePassagesMuets: function () { return []; },
       lirePromesseEntree: function () { return entreeImport && entreeImport.fichier === fichierImporte ? entreeImport.promesse : null; },
-      occupe: function () { return transcriptionImportEnCours; }
+      occupe: function () { return transcriptionImportEnCours; },
+      audioDisponible: function () { return !!fichierImporte; },
+      lireAudio: function () { return fichierImporte ? { fichier: fichierImporte, nom: fichierImporte.name } : null; }
     });
     var cadreResumeHistorique = creerCadreResume({
       suffixe: '-historique',
@@ -4970,7 +5331,15 @@
       lireSource: function () { return entreeDetail ? sourceDepuisEntree(entreeDetail) : null; },
       lirePassagesMuets: function () { return entreeDetail ? entreeDetail.passagesMuets : []; },
       lirePromesseEntree: function () { return entreeDetail ? entreeDetail.id : null; },
-      occupe: function () { return transcriptionHistoriqueEnCours; }
+      occupe: function () { return transcriptionHistoriqueEnCours; },
+      audioDisponible: function () { return !!(entreeDetail && entreeDetail.aAudio); },
+      lireAudio: function () {
+        if (!entreeDetail) return null;
+        var entree = entreeDetail;
+        return lireAudioHistorique(entree.id).then(function (audio) {
+          return audio ? { fichier: audio, nom: entree.nomFichierAudio || ('audio.' + extensionPourFormat(audio.type)) } : null;
+        });
+      }
     });
 
     // ---------- Canevas : choix au moment du résumé, et section des Réglages ----------
@@ -5257,9 +5626,30 @@
             texte: resultat.texte, statut: 'transcrit', resume: null, resumeEnCours: null,
             passagesSignales: signales, passagesRecuperes: recuperes, passagesAbimes: undefined, aDiagnostic: true
           }));
-          m[MAGASIN_DIAGNOSTICS].put({ id: id, appels: diagnostic.appels || [], passagesSignales: signales, passagesRecuperes: recuperes });
+          // Les voix reconnues par Gladia (même audio) sont gardées si la transcription est refaite.
+          var ancien = m[MAGASIN_DIAGNOSTICS].get(id);
+          ancien.onsuccess = function () {
+            var voix = ancien.result && ancien.result.voixGladia;
+            m[MAGASIN_DIAGNOSTICS].put({ id: id, appels: diagnostic.appels || [], passagesSignales: signales, passagesRecuperes: recuperes,
+              minutage: diagnostic.minutage || null, texteMinute: resultat.texte, voixGladia: voix || null });
+          };
         };
       }).then(function () { rafraichirHistoriqueSiVisible(id); });
+    }
+
+    // Garde le résultat de Gladia (réponse brute, paramètres, suppression) avec les données brutes de l'entrée.
+    // Un essai raté n'efface jamais un résultat obtenu avant : il est noté à côté (dernierEchec).
+    function enregistrerVoixGladia(id, voix) {
+      return transactionHistorique([MAGASIN_DIAGNOSTICS], 'readwrite', function (m) {
+        var demande = m[MAGASIN_DIAGNOSTICS].get(id);
+        demande.onsuccess = function () {
+          var fiche = demande.result || { id: id, appels: [] };
+          var ancienne = fiche.voixGladia;
+          if (!voix.reponseBrute && ancienne && ancienne.reponseBrute) fiche.voixGladia = Object.assign({}, ancienne, { dernierEchec: voix });
+          else fiche.voixGladia = voix;
+          m[MAGASIN_DIAGNOSTICS].put(fiche);
+        };
+      });
     }
 
     function lireDiagnostic(id) {
@@ -5577,6 +5967,11 @@
         cadreResumeHistorique.afficher(entree.texte ? entree.resume : null);
         // Résumé lancé puis jamais terminé (échec, appli fermée ou mise en veille) : dit, avec la reprise possible.
         if (!memeEntree && entree.texte && entree.resumeEnCours) cadreResumeHistorique.signalerInterruption(entree.resumeEnCours);
+        if (!memeEntree && entree.texte) {
+          lireDiagnostic(entree.id).then(function (diagnostic) {
+            if (entreeDetail && entreeDetail.id === entree.id) cadreResumeHistorique.signalerVoix(diagnostic && diagnostic.voixGladia);
+          }).catch(function () {});
+        }
         if (!memeEntree) afficherMessageDans(messageDetail, '', '');
         if (!entree.texte && !messageDetail.textContent) {
           afficherMessageDans(messageDetail, entree.aAudio ? 'Pas encore transcrit.' : 'Pas de texte, et l\'audio n\'a pas été gardé.', '');
@@ -5785,6 +6180,36 @@
       });
     });
 
+    // Minutage de chaque phrase du texte envoyé au résumé (mêmes phrases que decouperPhrases), à partir du minutage
+    // des éléments de la transcription : les mots sont suivis un à un, et le temps de chaque mot est estimé par
+    // interpolation dans son élément. Renvoie [{ n, debut, fin, phrase }] (debut/fin null si la phrase n'est pas retrouvée).
+    function minutagePhrases(texte, minutage) {
+      var phrases = decouperPhrases(texteEnvoyeAuResume(texte || ''));
+      var mots = [];
+      (minutage || []).forEach(function (element) {
+        var liste = normaliserPhrase(texteEnvoyeAuResume(element[2] || '')).split(' ').filter(Boolean);
+        var duree = Math.max(0, element[1] - element[0]);
+        liste.forEach(function (mot, k) {
+          mots.push({ mot: mot, debut: element[0] + duree * k / liste.length, fin: element[0] + duree * (k + 1) / liste.length });
+        });
+      });
+      var curseur = 0;
+      return phrases.map(function (phrase, n) {
+        var debut = null, fin = null;
+        normaliserPhrase(phrase).split(' ').filter(Boolean).forEach(function (mot) {
+          for (var j = curseur; j < Math.min(mots.length, curseur + 40); j++) {
+            if (mots[j].mot === mot) {
+              if (debut === null) debut = mots[j].debut;
+              fin = mots[j].fin;
+              curseur = j + 1;
+              return;
+            }
+          }
+        });
+        return { n: n + 1, debut: debut === null ? null : arrondiMinutage(debut), fin: fin === null ? null : arrondiMinutage(fin), phrase: phrase };
+      });
+    }
+
     // Fichier .json à envoyer pour analyse : l'entrée, le texte final et, pour chaque appel à Groq,
     // ce qui a été envoyé et la réponse brute exacte (champ reponseBrute, recopié tel quel).
     boutonExporterDiagnostic.addEventListener('click', function () {
@@ -5853,7 +6278,16 @@
               }) : null
             };
           })(entree.toursDeParole) : null,
-          appels: diagnostic ? diagnostic.appels : []
+          appels: diagnostic ? diagnostic.appels : [],
+          // Étape 15.5a : minutage des éléments de la transcription (après réparations) et de chaque phrase,
+          // pour le recoupement avec les voix de Gladia. Absent pour une transcription faite avant la v22.
+          minutageWhisper: diagnostic && diagnostic.minutage ? {
+            texteIdentique: diagnostic.texteMinute === undefined ? null : diagnostic.texteMinute === (entree.texte || ''),
+            elements: diagnostic.minutage,
+            phrases: minutagePhrases(entree.texte, diagnostic.minutage)
+          } : null,
+          // Réponse brute de Gladia (texte, voix, minutages), paramètres envoyés, étapes, suppression.
+          voixGladia: diagnostic && diagnostic.voixGladia ? diagnostic.voixGladia : null
         };
         var d = new Date(entree.date);
         var nomFichier = 'diagnostic-transcription-' + d.getFullYear() + '-' + deuxChiffres(d.getMonth() + 1) + '-' + deuxChiffres(d.getDate()) +
