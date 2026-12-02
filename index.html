@@ -4655,14 +4655,40 @@
       });
     }
 
-    // Paramètres de la demande : français, séparation des voix ; avec une liste d'intervenants, au moins autant de voix
-    // (et 2 de plus au plus : jingles, extraits diffusés…).
+    // Paramètres de la demande (doc officielle de Gladia, POST /v2/pre-recorded) : modèle solaria-3, une seule langue
+    // (le français ; pas de code switching avec solaria-3), séparation des voix ; avec une liste d'intervenants,
+    // number_of_speakers = nombre d'intervenants de la liste.
+    var MODELE_GLADIA = 'solaria-3';
     function parametresGladia(audioUrl, nombreIntervenants) {
-      var configuration = nombreIntervenants >= 2
-        ? { min_speakers: nombreIntervenants, max_speakers: nombreIntervenants + 2 }
-        : {};
-      return { audio_url: audioUrl, diarization: true, diarization_config: configuration,
-        language_config: { languages: ['fr'], code_switching: false } };
+      var parametres = { audio_url: audioUrl, model: MODELE_GLADIA, language_config: { languages: ['fr'] }, diarization: true };
+      if (nombreIntervenants >= 1) parametres.diarization_config = { number_of_speakers: nombreIntervenants };
+      return parametres;
+    }
+
+    // Ce qui part chez Gladia : jamais une vidéo entière, seulement sa piste son (comme pour Whisper, étape 11 bis).
+    // MP4 / MOV : la piste son est recopiée telle quelle dans un .m4a, sans décodage. Autre vidéo : décodage, puis
+    // .wav mono 16 kHz. Un fichier audio part tel quel. Renvoie (promesse) { fichier, nom, methode }.
+    function pisteSonPourGladia(fichier, nom, suivi) {
+      var base = (nom || fichier.name || 'audio').replace(/\.[^.]*$/, '');
+      if (!estVideo(fichier)) return Promise.resolve({ fichier: fichier, nom: nom || fichier.name || 'audio', methode: 'audio tel quel' });
+      var parDecodage = function () {
+        suivi('Gladia : extraction du son de la vidéo (décodage, peut prendre une minute)…');
+        return decoderEnMono16k(fichier).then(function (echantillons) {
+          return { fichier: encoderWav(echantillons, FREQUENCE_DECOUPAGE), nom: base + '.wav', methode: 'son décodé (wav mono 16 kHz)' };
+        });
+      };
+      if (!estConteneurMp4(fichier)) return parDecodage();
+      suivi('Gladia : extraction de la piste son de la vidéo…');
+      return lireTableMp4(fichier).then(function (table) {
+        var piste = analyserPisteAudioMp4(table);
+        var nombre = piste.tailles.length;
+        return lireTramesMp4(fichier, piste, 0, nombre).then(function (donnees) {
+          return { fichier: creerM4a(piste, 0, nombre, donnees), nom: base + '.m4a', methode: 'piste son extraite (m4a)' };
+        });
+      }).catch(function (erreur) {
+        if (erreur && erreur.formatNonGere) return parDecodage();
+        throw erreur;
+      });
     }
 
     // Tout le parcours. suivi(message) : avancement. Renvoie (promesse) la fiche gardée pour le diagnostic.
@@ -4671,13 +4697,18 @@
       var cle = lireCleGladia();
       if (!cle) return Promise.reject(erreurTranscription('Ajoute ta clé Gladia dans Réglages.'));
       if (!navigator.onLine) return Promise.reject(erreurTranscription('Pas de connexion internet.'));
-      if (fichier.size > TAILLE_MAX_GLADIA) return Promise.reject(erreurTranscription('Fichier trop gros pour Gladia (' + formaterOctets(fichier.size) + ', 1 000 Mo au maximum).'));
-      var fiche = { versionAppli: VERSION_APPLI, lanceLe: Date.now(), fichier: nom || fichier.name || '', tailleOctets: fichier.size, etapes: [] };
+      var fiche = { versionAppli: VERSION_APPLI, lanceLe: Date.now(), fichierOrigine: nom || fichier.name || '', tailleOrigine: fichier.size,
+        number_of_speakers: nombreIntervenants >= 1 ? nombreIntervenants : null, etapes: [] };
       var idGladia = null;
-      var debut = Date.now();
-      suivi('Gladia : envoi de l\'audio (' + formaterOctets(fichier.size) + ')…');
-      return envoyerAudioGladia(fichier, nom, cle, function (part) {
-        suivi('Gladia : envoi de l\'audio… ' + Math.round(part * 100) + ' %');
+      var debut;
+      return pisteSonPourGladia(fichier, nom, suivi).then(function (son) {
+        fiche.envoye = { nom: son.nom, tailleOctets: son.fichier.size, type: son.fichier.type || '', methode: son.methode };
+        if (son.fichier.size > TAILLE_MAX_GLADIA) throw erreurTranscription('Son trop gros pour Gladia (' + formaterOctets(son.fichier.size) + ', 1 000 Mo au maximum).');
+        debut = Date.now();
+        suivi('Gladia : envoi du son (' + formaterOctets(son.fichier.size) + ')…');
+        return envoyerAudioGladia(son.fichier, son.nom, cle, function (part) {
+          suivi('Gladia : envoi du son… ' + Math.round(part * 100) + ' %');
+        });
       }).then(function (envoi) {
         fiche.etapes.push({ etape: 'envoi', dureeMs: Date.now() - debut, reponse: envoi });
         var audioUrl = envoi.audio_url;
@@ -4691,6 +4722,7 @@
         fiche.etapes.push({ etape: 'demande', reponse: demande });
         idGladia = demande.id;
         fiche.idGladia = idGladia;
+        fiche.resultUrl = demande.result_url || null;
         if (!idGladia) throw erreurTranscription('Gladia n\'a pas renvoyé de numéro de transcription.');
         var debutAttente = Date.now();
         var echecsReseau = 0;
@@ -4721,7 +4753,7 @@
         fiche.reponseBrute = resultat;
         return supprimerChezGladia(idGladia, cle, fiche).then(function () { return fiche; });
       }, function (erreur) {
-        fiche.erreur = erreur.messageUtilisateur || erreur.message;
+        fiche.erreur = (erreur && (erreur.messageUtilisateur || erreur.message)) || String(erreur);
         var suite = idGladia ? supprimerChezGladia(idGladia, cle, fiche) : Promise.resolve();
         return suite.then(function () { erreur.fiche = fiche; throw erreur; });
       });
