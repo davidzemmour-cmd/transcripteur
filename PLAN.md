@@ -44,6 +44,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15.1 | Liste de canevas au-dessus de « Refaire le résumé » ; plus de retour en haut à chaque tranche d'un résumé long ; écran, entrée et position rétablis si Android recharge la page |
 | 15.2 | Champ « Intervenants », passe « tours de parole » (plages), réflexion moyenne pour le débat, citation exacte des chiffres, réponses jamais coupées en silence, appels du résumé dans l'export ; testée en réel : 3 intervenants, synthèse complète, Mossoul juste, mais étiquetage juste à 51 % seulement |
 | 15.3 | Tours de parole : une étiquette par phrase (fenêtres de 80 phrases, réflexion haute), étiquettes et réponses brutes dans l'export |
+| 15.4 | « Refaire le résumé » relance toujours ; délai de 3 min par appel ; essai gardé et signalé ; « Reprendre le résumé interrompu » ; `resumeNonTermine` dans l'export |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -221,7 +222,22 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.4 — « Refaire le résumé » relance toujours, et toute erreur s'affiche — **pull request en cours**
+### 15.4 bis — Passe « tours de parole » désactivée — **pull request en cours**
+**Test réel de la v20** (export du 2 décembre, 05 h 11, débat de 51 min, 452 phrases) : le résumé va au bout, mais la passe tours de parole échoue.
+- 32 appels, 200 255 jetons (tout le quota du jour) : 6 fenêtres sur 6 coupées en réflexion haute (4 000 jetons), puis nouvel essai en moyenne, puis partage en deux ; 3 demi-fenêtres encore coupées.
+- 80 phrases sans étiquette, 85 « ? » en tout. Répartition : Prazan 242 phrases (54 %), Askolovitch 79, Finkielkraut 46. 50 répliques au lieu de 37.
+- Grosses erreurs relevées : réponse d'Askolovitch sur le mot « génocide » et passage sur les ministres arabes donnés à Prazan, fausses répliques de l'animateur.
+- Taux de phrases justes : à mesurer quand la référence de la 15.2 sera jointe (absente du dépôt et de l'export).
+
+**Décision** : on ne devine plus les orateurs à partir du texte.
+- Passe désactivée (`PASSE_TOURS_ACTIVE = false`, code gardé pour la 15.5).
+- Champ « Intervenants » gardé : orthographe des noms et rôle de l'animateur. Un propos n'est attribué que si le nom est annoncé juste avant (ou si la personne se nomme) ; sinon « un intervenant ».
+- Version 15.4 bis (v21).
+
+### 15.5 — Reconnaissance des voix par Gladia (option du canevas Débat / émission) — **à décider, rien de lancé**
+Points à vérifier : offre gratuite (10 h/mois ou 50 € une fois ?), données de l'offre gratuite utilisées pour l'entraînement, appel direct depuis le navigateur (CORS), 1 000 Mo et 135 min par fichier, conservation et suppression (DELETE /v2/pre-recorded/{id}). Variante recommandée : texte de Whisper + voix de Gladia, recoupés par les minutages, à confirmer sur le débat (un seul envoi à Gladia permet de mesurer les deux variantes).
+
+### 15.4 — « Refaire le résumé » relance toujours, et toute erreur s'affiche — **fusionnée (v20)**
 **Constat** (export de 17 h 59, v19) : après « Refaire le résumé » sur le débat, le résumé gardé était toujours celui de la v18 (03:01 UTC), les tours de parole ceux de la v18 (méthode 1, sans date ni appels), et rien dans l'export ne montrait qu'une relance avait été tentée.
 
 **Causes trouvées dans le code** (le cas normal, rejoué avec une fausse API, fonctionnait) :

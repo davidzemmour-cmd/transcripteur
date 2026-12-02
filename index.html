@@ -551,7 +551,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.4 (v20)';
+    var VERSION_APPLI = '15.4 bis (v21)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -3925,13 +3925,22 @@
       return intervenant.nom + (intervenant.role ? ' (' + intervenant.role + ')' : '');
     }
 
-    // Consigne ajoutée quand une liste d'intervenants est donnée : le texte est alors étiqueté par réplique.
+    // Consigne ajoutée quand une liste d'intervenants est donnée. Depuis l'étape 15.4 bis, le texte n'est plus étiqueté
+    // par orateur (passe « tours de parole » désactivée) : la liste sert à l'orthographe des noms et au rôle de
+    // l'animateur ; l'attribution suit la règle 3 (nom annoncé juste avant, sinon « un intervenant »).
     function blocIntervenants(intervenants) {
       if (!intervenants || !intervenants.length) return '';
+      if (PASSE_TOURS_ACTIVE) {
+        return [
+          'Intervenants (liste donnée par l\'utilisateur) :',
+          intervenants.map(function (i) { return '- ' + texteIntervenant(i); }).join('\n'),
+          'N\'utilise que ces noms, avec cette orthographe. Tout autre nom prononcé désigne une personne citée, jamais un intervenant. Le texte est découpé en répliques ; chaque réplique commence par le nom de son orateur, établi par une analyse préalable : ces étiquettes priment sur la règle 3. « Inconnu » = orateur non identifié : écris « un intervenant » et ne devine pas.'
+        ].join('\n');
+      }
       return [
-        'Intervenants (liste donnée par l\'utilisateur) :',
+        'Intervenants (liste donnée par l\'utilisateur, avec leur rôle) :',
         intervenants.map(function (i) { return '- ' + texteIntervenant(i); }).join('\n'),
-        'N\'utilise que ces noms, avec cette orthographe. Tout autre nom prononcé désigne une personne citée, jamais un intervenant. Le texte est découpé en répliques ; chaque réplique commence par le nom de son orateur, établi par une analyse préalable : ces étiquettes priment sur la règle 3. « Inconnu » = orateur non identifié : écris « un intervenant » et ne devine pas.'
+        'Cette liste sert à écrire les noms avec la bonne orthographe (une variante entendue dans la transcription désigne la personne de la liste) et à savoir qui anime. Elle ne dit pas qui parle à quel moment : la règle 3 s\'applique pleinement. N\'attribue un propos à une personne de la liste que si son nom est annoncé juste avant qu\'elle parle (ou si elle se nomme elle-même) ; sinon écris « un intervenant », sans deviner d\'après le rôle, le sujet ou le ton. Les phrases qui donnent la parole par un nom (« X, à vous », « X, votre réaction ? ») et les lectures annoncées comme telles viennent en général de l\'animateur. Tout autre nom prononcé désigne une personne citée, jamais un intervenant.'
       ].join('\n');
     }
 
@@ -3957,6 +3966,10 @@
     // Une étiquette par phrase (code court par intervenant, « ? » = inconnu), par fenêtres de 80 phrases.
     // Chaque fenêtre reçoit les 10 phrases d'avant avec leurs étiquettes déjà décidées et les 5 phrases d'après
     // sans étiquette (contexte seulement : un « Merci Claude » qui suit renseigne sur qui vient de parler).
+    // Étape 15.4 bis : passe désactivée après le test réel de la v20 (32 appels, environ 200 000 jetons, 80 phrases sans
+    // étiquette, grosses erreurs). On ne devine plus les orateurs à partir du texte. Code gardé pour la variante
+    // « texte de Whisper + voix de Gladia » envisagée en 15.5.
+    var PASSE_TOURS_ACTIVE = false;
     var METHODE_TOURS = 2;        // 1 : plages « début-fin » (v18) ; 2 : une étiquette par phrase
     var PHRASES_PAR_FENETRE = 80;
     var CONTEXTE_AVANT_TOURS = 10;
@@ -4519,7 +4532,7 @@
         champ.placeholder = 'Intervenants (facultatif), un par ligne : « Nom : rôle »\nex. Claude Askolovitch : invité, auteur de « Mes mains pleines de sang »';
         var rappel = document.createElement('p');
         rappel.className = 'infos rappel-intervenants';
-        rappel.textContent = 'Pour un débat, indique les intervenants : le résumé sera bien plus fiable.';
+        rappel.textContent = 'Pour un débat, indique les intervenants : noms bien écrits et rôle de l\'animateur connu. Un propos n\'est attribué que si le nom est annoncé juste avant.';
         rappel.hidden = true;
         apres.insertAdjacentElement('afterend', champ);
         champ.insertAdjacentElement('afterend', rappel);
@@ -4746,7 +4759,8 @@
           return;
         }
         // Résumé long si le texte (étiqueté, s'il y a des intervenants : environ 5 % de plus) dépasse la limite.
-        var long = transcription.length * (intervenants.length ? 1.05 : 1) > LONGUEUR_MAX_RESUME_SIMPLE;
+        var etiqueter = PASSE_TOURS_ACTIVE && intervenants.length > 0;
+        var long = transcription.length * (etiqueter ? 1.05 : 1) > LONGUEUR_MAX_RESUME_SIMPLE;
         var monJeton = ++jeton;
         var promesseEntree = options.lirePromesseEntree(); // capturée maintenant : l'entrée de CE texte
         var passages = options.lirePassagesMuets() || [];
@@ -4765,9 +4779,9 @@
         afficher(null);
         zone.hidden = false;
         afficherMessageDans(message, (mode === 'reprendre' ? 'Reprise du résumé…' : 'Résumé en cours…') +
-          (intervenants.length ? ' (d\'abord les tours de parole, puis le résumé : plusieurs minutes pour un long débat ; garde l\'appli ouverte)' : ''), '');
+          (etiqueter ? ' (d\'abord les tours de parole, puis le résumé : plusieurs minutes pour un long débat ; garde l\'appli ouverte)' : ''), '');
         zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-        if (long || intervenants.length) activerAntiVeille('resume'); // écran allumé : le téléphone ne met pas l'appli en pause
+        if (long || etiqueter) activerAntiVeille('resume'); // écran allumé : le téléphone ne met pas l'appli en pause
 
         // État gardé avec l'entrée pendant tout le travail : il sert à la reprise et figure dans l'export de diagnostic
         // (date de lancement, version, appels déjà faits, erreur éventuelle), même si le résumé n'aboutit pas.
@@ -4788,7 +4802,7 @@
         var etatEnMemoire = mode === 'refaire' ? null : lireEtatSauve(promesseEntree, empreinte); // (lit etatLong tout de suite)
         etatLong = null; // l'état d'un essai précédent ne doit pas être pris pour celui-ci
         var calcul = Promise.all([verifierCleEtConnexion(), etatEnMemoire,
-          intervenants.length ? Promise.resolve(promesseEntree).then(function (id) { return id ? lireEntree(id) : null; }).catch(function () { return null; }) : null])
+          etiqueter ? Promise.resolve(promesseEntree).then(function (id) { return id ? lireEntree(id) : null; }).catch(function () { return null; }) : null])
           .then(function (resultats) {
             var etat = resultats[1] ? JSON.parse(JSON.stringify(resultats[1])) : nouvelEtatResumeLong(empreinte);
             var journal = Array.isArray(etat.appels) ? etat.appels : [];
@@ -4807,7 +4821,7 @@
             };
             var travail = travailActuel;
             sauverEtat(etat); // trace du lancement, avant le premier appel
-            if (!intervenants.length) return texteEnvoye;
+            if (!etiqueter) return texteEnvoye;
             var phrases = decouperPhrases(texteEnvoye);
             // Tours déjà faits avec la méthode actuelle (une étiquette par phrase, étape 15.3) pour ce texte et cette liste :
             // réutilisés. Ceux de la v18 (plages « début-fin ») sont refaits.
@@ -4866,7 +4880,7 @@
           var sauvegarde = Promise.resolve(promesseEntree).then(function (id) {
             if (id) return mettreAJourEntree(id, { resume: resume, resumeEnCours: null });
           });
-          if (long || intervenants.length) relacherAntiVeille('resume');
+          if (long || etiqueter) relacherAntiVeille('resume');
           if (monJeton !== jeton) return;
           enCours = false;
           etatLong = null;
@@ -4882,7 +4896,7 @@
             if (monJeton === jeton) afficherMessageDans(message, 'Résumé fait, mais impossible de le garder dans l\'historique (espace plein ?).', 'erreur');
           });
         }).catch(function (erreur) {
-          if (long || intervenants.length) relacherAntiVeille('resume');
+          if (long || etiqueter) relacherAntiVeille('resume');
           var texteErreur = (erreur && erreur.messageUtilisateur) || ('Erreur inattendue : ' + (erreur && erreur.message ? erreur.message : String(erreur)));
           sauverEtat(etatLong, texteErreur); // l'échec reste visible à la réouverture et dans l'export
           if (monJeton !== jeton) return;
