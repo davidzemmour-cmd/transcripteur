@@ -47,20 +47,23 @@ def lire_reference(chemin, phrases):
         m = re.match(r'^([A-Z]) \| (.*)$', ligne.strip())
         if not m: continue
         debut = re.search(r'"([^"]+)"', m.group(2)).group(1).replace('...', ' ')
-        repliques.append((m.group(1), '(?)' in m.group(2), norm_mots(debut)[:8]))
+        repliques.append((m.group(1), '(?)' in m.group(2), norm_mots(debut)[:14]))
+    # Début de chaque réplique : le passage le plus ressemblant (jusqu'à 14 mots) parmi les 1 500 mots qui suivent
+    # la réplique précédente ; à égalité, le premier. Un début de phrase : bonus (« On peut parler… » plutôt que
+    # « Est-ce qu'on peut parler… »).
+    debut_phrase = {0} | {k for k in range(1, len(idx)) if idx[k] != idx[k - 1]}
     pos, debuts = 0, []
     for code, incertain, d8 in repliques:
-        meilleur, score = pos, 0
-        for j in range(pos, len(mots) - len(d8) + 1):
-            s = difflib.SequenceMatcher(None, mots[j:j + len(d8)], d8).ratio()
+        meilleur, score = pos, -1
+        for j in range(pos, min(len(mots) - len(d8) + 1, pos + 1500)):
+            s = difflib.SequenceMatcher(None, mots[j:j + len(d8)], d8).ratio() + (0.05 if j in debut_phrase else 0)
             if s > score: score, meilleur = s, j
-            if s == 1: break
-        debuts.append((idx[meilleur], code, incertain, score)); pos = meilleur + 1
+        debuts.append((idx[meilleur], code, incertain, min(score, 1))); pos = meilleur + 1
     ref, incertains = [None] * len(phrases), [False] * len(phrases)
     for k, (s, code, inc, _) in enumerate(debuts):
         fin = debuts[k + 1][0] if k + 1 < len(debuts) else len(phrases)
         for i in range(s, fin): ref[i], incertains[i] = code, inc
-    faibles = [k + 1 for k, d in enumerate(debuts) if d[3] < 0.8]
+    faibles = [k + 1 for k, d in enumerate(debuts) if d[3] < 0.5]  # ressemblance partielle normale : la référence abrège (« ... »)
     return ref, incertains, debuts, faibles
 
 
