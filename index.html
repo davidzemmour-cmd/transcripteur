@@ -5149,7 +5149,7 @@
         if (voixEnCours) return;
         if (!fiche) { afficherMessageDans(messageVoix, '', ''); majBlocVoix(); return; }
         afficherMessageDans(messageVoix, fiche.reponseBrute
-          ? 'Voix déjà reconnues le ' + formaterDateHeure(fiche.termineLe || fiche.lanceLe) + ' : ' + texteBilanVoix(bilanVoixGladia(fiche.reponseBrute)) + ' (dans l\'export de diagnostic).'
+          ? 'Voix déjà reconnues le ' + formaterDateHeure(fiche.termineLe || fiche.lanceLe) + ' : ' + texteBilanVoix(bilanVoixGladia(fiche.reponseBrute)).replace(/\.$/, '') + ' (dans l\'export de diagnostic).'
           : 'Dernier essai Gladia (' + formaterDateHeure(fiche.lanceLe) + ') : ' + (fiche.erreur || 'pas abouti').replace(/\.$/, '') + '.', fiche.reponseBrute ? '' : 'erreur');
         majBlocVoix();
       }
