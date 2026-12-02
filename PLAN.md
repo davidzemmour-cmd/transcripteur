@@ -46,6 +46,8 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15.3 | Tours de parole : une étiquette par phrase (fenêtres de 80 phrases, réflexion haute), étiquettes et réponses brutes dans l'export |
 | 15.4 | « Refaire le résumé » relance toujours ; délai de 3 min par appel ; essai gardé et signalé ; « Reprendre le résumé interrompu » ; `resumeNonTermine` dans l'export |
 | 15.4 bis | Passe « tours de parole » désactivée ; intervenants pour l'orthographe et le rôle de l'animateur, attribution seulement si le nom est annoncé |
+| 15.5a | Sonde Gladia : clé, reconnaissance des voix (piste son seule, suppression chez Gladia), minutage des phrases Whisper, export |
+| 15.5b | Association des voix aux noms (proposition automatique, validation), résumé Débat / émission sur le texte attribué, transcription par intervenant ; 96,0 % de phrases justes sur le débat |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -223,6 +225,33 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
+### 15.6 — Résumé ancré — **pull request en cours**
+**Test réel de la 15.5b** (export du 2 décembre, 07 h 53) : attribution par les voix excellente ; erreurs restantes dans le résumé lui-même : « Alain affirme qu'il n'y a pas de civils innocents à Gaza » (il cite Pierre Lurçat pour le dénoncer), une question de l'animateur présentée comme son opinion, accords inventés (« Askolovitch et Prazan estiment… », « Tous jugent… », « Tous reconnaissent… »), désaccord central absent. Coût réel : 10 appels, 61 324 jetons.
+
+**Fait :**
+- **Notes ancrées** (Débat / émission avec voix associées) : chaque position, accord, désaccord et chiffre s'appuie sur une citation exacte de 15 mots au plus, avec sa nature [affirme], [rapporte] ou [question] ; un accord ou un désaccord cite les deux personnes.
+- **Synthèse structurée** (JSON : sujet, positions, accords, désaccords, faits, à retenir), mise en forme par l'appli dans l'ordre du canevas. Entrée de la synthèse limitée à 3 800 jetons (regroupement plus tôt) pour laisser la place à la réponse.
+- **Vérification en code**, sans appel au modèle :
+  - la citation doit exister (tolérance sur la ponctuation, les accents et les lettres : « géonocidaire » ≈ « génocidaire ») ;
+  - **la voix pendant les mots cités** (mots de Gladia) doit être celle de la personne nommée ; à défaut de mots Gladia, la réplique Whisper ;
+  - phrase d'origine terminée par « ? » → question, jamais une opinion ;
+  - citation précédée d'une formule de propos rapporté (« disent », « selon », « cette idée que »…) et présentée comme une opinion → retirée ;
+  - « tous », « unanimement », « l'ensemble » : seulement si chaque personne de la liste est nommée avec sa citation ;
+  - accord ou désaccord : au moins deux personnes, toutes vérifiées.
+- **Rien ne disparaît en silence** : bloc replié « Points retirés par la vérification » avec la raison (introuvable, mauvaise personne, question, propos rapporté, « tous »…). Citation non retrouvée dans une position : guillemets retirés, « (citation non retrouvée) ». Changement de voix tout près : « (non vérifié : limite de réplique) ». Bilan à la fin du résumé, dans ses informations et dans l'export (`resume.verification` : bilan, chaque point, retirés, réponse brute).
+- **Désaccord principal entre les invités en tête** (marqué par le modèle, sinon le premier qui oppose deux invités). Sans rôles dans la liste, l'animateur est celui qui donne le plus souvent la parole.
+- **Vérification légère pour les autres canevas** (et sans voix) : toute citation entre guillemets (3 mots ou plus) doit exister dans le texte ; sinon guillemets retirés et « (citation non retrouvée) » ; bilan.
+- Réponse illisible (pas de JSON) : vérification légère et avertissement.
+- Prototypes rangés : `outils/verif.py` (phrase par phrase) et `outils/verif_mots.py` (voix pendant les mots cités).
+- Version 15.6 (v24).
+
+**Tests** (Chromium, vrai export du débat, fausse API Groq dont la synthèse contient les erreurs signalées) : 20 vérifications. Retirés avec la bonne raison : Lurçat présenté comme opinion (propos rapporté), question présentée comme opinion, accord inventé (introuvable), « Tous jugent », « Tous reconnaissent », chiffre de Mossoul au nom d'Askolovitch (mauvaise personne), « guerre asymétrique » au nom de Finkielkraut (dite par Prazan). Gardés : Lurçat comme idée dénoncée, la question comme question, les citations justes avec leur minute (« sioniste génocidaire est un pléonasme… » 24:47). Citation inventée (« vecteur d'un messianisme fasciste ») : guillemets retirés. Désaccord Askolovitch / Prazan sur le mot génocide en tête. Les 29 vérifications des 15.5a et 15.5b passent toujours.
+
+**Limite** : le code vérifie qui a dit les mots, pas dans quel esprit ; une citation lue pour la dénoncer sans formule de propos rapporté n'est pas détectée (la consigne reste indispensable).
+
+**Coût estimé sur le débat** : environ 75 000 jetons (70 000 à 80 000) au lieu de 61 000, environ 37 % du quota quotidien ; 9 à 10 min ; aucun appel en plus pour la vérification ; Gladia : rien.
+
+
 ### 15.4 bis — Passe « tours de parole » désactivée — **fusionnée (v21)**
 **Test réel de la v20** (export du 2 décembre, 05 h 11, débat de 51 min, 452 phrases) : le résumé va au bout, mais la passe tours de parole échoue.
 - 32 appels, 200 255 jetons (tout le quota du jour) : 6 fenêtres sur 6 coupées en réflexion haute (4 000 jetons), puis nouvel essai en moyenne, puis partage en deux ; 3 demi-fenêtres encore coupées.
@@ -270,7 +299,7 @@ Variante retenue : **(b) texte de Whisper (Groq, avec toutes nos réparations) +
 - Textes : 95 % de mots identiques. Gladia a ses propres fautes (« tarote », « Tom Seggeweke », « ouinuad naïrhan », « cette inquiétude » pour « cet incipit »). Les 4 passages non transcrits par Whisper sont vides chez Gladia aussi (générique, musique).
 - **Décision** : variante (b) confirmée (aussi juste que (a), moins de répliques, garde le texte validé et ses réparations).
 
-#### 15.5b — Écran d'association et résumé sur le texte attribué — **pull request en cours**
+#### 15.5b — Écran d'association et résumé sur le texte attribué — **fusionnée (v23)**
 - **Recoupement** : chaque phrase de Whisper va à la voix qui parle le plus longtemps pendant la phrase (minutage gardé depuis la 15.5a). Une phrase sans minutage prend la voix de ses voisines si elles ont la même, sinon « Un intervenant ».
 - **Écran d'association** (sous la liste des intervenants, canevas Débat / émission) : pour chaque voix, temps de parole, nombre de phrases, 3 phrases typiques réparties dans le temps, menu des noms de la liste (ou « Un intervenant »). Deux voix peuvent recevoir le même nom (une personne coupée en deux voix).
 - **Proposition automatique** d'après les indices : « X, votre réaction ? » (ou une phrase faite surtout du nom) puis changement de voix → la nouvelle voix est X ; la voix qui prononce un nom n'est probablement pas cette personne ; la voix qui donne la parole est probablement l'animateur. L'indice principal est affiché sous chaque voix. Sur le débat : proposition juste pour les 3 voix.
