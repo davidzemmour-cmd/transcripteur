@@ -238,7 +238,7 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 ### 15.5 — Reconnaissance des voix par Gladia (option du canevas Débat / émission)
 Variante retenue : **(b) texte de Whisper (Groq, avec toutes nos réparations) + voix de Gladia**, recoupés par les minutages (une phrase va à la voix qui parle le plus longtemps pendant la phrase). En deux temps.
 
-#### 15.5a — Sonde — **pull request en cours**
+#### 15.5a — Sonde — **fusionnée (v22)**
 - Clé Gladia dans Réglages (facultative), gardée sur le téléphone comme la clé Groq ; « Tester la clé » dit aussi si Gladia accepte l'appel direct depuis le navigateur.
 - Bouton « 🎙 Reconnaître les voix (Gladia) » sous la liste des intervenants, pour le canevas Débat / émission, avec l'avertissement : « À réserver aux contenus publics (émissions, conférences) : avec l'offre gratuite, Gladia peut utiliser l'audio pour améliorer ses modèles. » Sur les trois écrans ; si l'audio n'est pas gardé (vidéo importée), l'appli demande le fichier d'origine.
 - **Seule la piste son part chez Gladia, jamais une vidéo entière** (comme pour Whisper, étape 11 bis) : MP4 / MOV → piste son recopiée dans un .m4a sans décodage ; autre vidéo → décodage puis .wav mono 16 kHz ; un fichier audio part tel quel. Vérifié : vidéo de 47 Mo → .m4a de 245 Ko, une seule piste son AAC de 20 s.
@@ -255,7 +255,22 @@ Variante retenue : **(b) texte de Whisper (Groq, avec toutes nos réparations) +
 
 **Mesure de la v20 avec l'outil** (référence de 37 répliques) : 45,7 % de phrases justes (203 sur 444), 50,5 % hors passages incertains, 10 changements d'orateur retrouvés sur 36 (la 15.2 : 51 % et 18 sur 36). L'animateur est le plus mal reconnu (34 phrases justes sur 103) ; 115 phrases d'Askolovitch données à Prazan.
 
-#### 15.5b — Écran d'association et résumé sur le texte attribué — **après la mesure de (a) et (b)**
+**Sonde réelle** (export du 2 décembre, 07 h 14, débat de 51 min, 455 phrases) :
+- Appel direct accepté depuis le téléphone. Envoyé : la piste son seule (.m4a de 74 Mo, au lieu de la vidéo de 696 Mo). Gladia : 1 252 répliques, 3 voix, réponse en moins d'une minute, suppression faite. Temps facturé : 51 min (0,85 h).
+- Mesure (`outils/mesure_voix.py`, débuts des répliques de la référence repérés plus strictement, vérifiés à la main) :
+
+| | Phrases justes | Hors passages incertains | Changements retrouvés (sur 36) | Répliques (réf. 37) |
+|---|---|---|---|---|
+| v20, tours de parole devinés | 45,9 % | 50,7 % | 10 | 50 |
+| (a) texte et voix de Gladia | 95,1 % | 96,3 % | 32 | 61 |
+| (b) texte de Whisper + voix de Gladia | **95,3 %** | **96,3 %** | **32** | **58** |
+
+- Association des voix : voix 1 = Finkielkraut, voix 0 = Askolovitch, voix 2 = Prazan (sans ambiguïté). Tous les pièges de la référence sont justes (Levinas, Lurçat, Bruteau et Courtois, 19 députés arabes, « un habitant sur cinq », réponse d'Askolovitch sur le mot « génocide », ministres arabes, Mucem).
+- Les 21 phrases fausses de (b) : 5 sans minutage (repères « [...] », « Voilà. ») ; des phrases courtes en limite de réplique (« Claude Ascolovitch. », « C'est vrai. », « C'est bien pire que ça. ») ; 5 phrases du milieu d'une réplique d'Askolovitch données à l'animateur (relances possibles, absentes de la référence) ; la fin incertaine (431-435).
+- Textes : 95 % de mots identiques. Gladia a ses propres fautes (« tarote », « Tom Seggeweke », « ouinuad naïrhan », « cette inquiétude » pour « cet incipit »). Les 4 passages non transcrits par Whisper sont vides chez Gladia aussi (générique, musique).
+- **Décision** : variante (b) confirmée (aussi juste que (a), moins de répliques, garde le texte validé et ses réparations).
+
+#### 15.5b — Écran d'association et résumé sur le texte attribué — **à faire**
 
 ### 15.4 — « Refaire le résumé » relance toujours, et toute erreur s'affiche — **fusionnée (v20)**
 **Constat** (export de 17 h 59, v19) : après « Refaire le résumé » sur le débat, le résumé gardé était toujours celui de la v18 (03:01 UTC), les tours de parole ceux de la v18 (méthode 1, sans date ni appels), et rien dans l'export ne montrait qu'une relance avait été tentée.
