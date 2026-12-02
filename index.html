@@ -252,7 +252,11 @@
     }
     .titre-detail { margin: 8px 0 4px; font-size: 20px; }
     .sous-titre { font-size: 14px; }
-    .bloc-voix { margin-top: 12px; }
+    .bloc-voix { margin-top: 12px; flex-basis: 100%; }
+    .association-voix { margin-top: 8px; }
+    .carte-voix { border: 1px solid var(--couleur-bordure); background: var(--couleur-carte); border-radius: 8px; padding: 8px 12px; margin: 8px 0; }
+    .entete-voix { font-weight: 600; margin: 0 0 4px; }
+    .exemples-voix { margin: 0 0 8px; padding-left: 18px; font-size: 14px; line-height: 1.35; }
     .bloc-voix .infos { margin-top: 6px; }
     .ligne-case { display: flex; gap: 12px; align-items: flex-start; margin-top: 24px; line-height: 1.4; cursor: pointer; }
     .ligne-case input { width: 22px; height: 22px; margin: 0; flex-shrink: 0; }
@@ -566,7 +570,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.5a (v22)';
+    var VERSION_APPLI = '15.5b (v23)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -3786,7 +3790,11 @@
         var nomFichier = nomFichierTranscription(source, prefixe);
         if (bouton.dataset.action === 'copier') copierTexte(texte, bouton);
         if (bouton.dataset.action === 'partager') partagerTexte(texte, nomFichier, source, intitule);
-        if (bouton.dataset.action === 'telecharger') telechargerTexte(texte, nomFichier, source, intitule);
+        if (bouton.dataset.action === 'telecharger') {
+          // Transcription avec voix associées (étape 15.5b) : la version par intervenant.
+          var parIntervenant = textesParIntervenantDesBarres[idBarre] ? textesParIntervenantDesBarres[idBarre]() : null;
+          telechargerTexte(parIntervenant || texte, nomFichier, source, parIntervenant ? intitule + ' par intervenant' : intitule);
+        }
       });
     }
 
@@ -3841,6 +3849,18 @@
       '13. Ne crée jamais de section vide : une section n\'apparaît que si le texte contient de quoi la remplir. En particulier, pas de section « Décisions et actions » s\'il n\'y a ni décision ni action.',
       '14. Texte brut uniquement : pas de Markdown (ni #, ni **, ni tableau). Pour les listes, commence chaque ligne par « - ».'
     ].join('\n');
+
+    // Règles communes ; avec l'attribution par les voix (étape 15.5b), les règles 3 et 8 sur « qui parle » sont remplacées :
+    // les répliques sont étiquetées et l'étiquette fait foi. Les autres règles restent (citer pour dénoncer, conditions,
+    // chiffres rattachés, questions réellement posées…).
+    function consignesCommunes(attribution) {
+      if (attribution !== 'voix') return CONSIGNES_COMMUNES;
+      return CONSIGNES_COMMUNES.split('\n').map(function (ligne) {
+        if (/^3\. /.test(ligne)) return '3. Le texte est découpé en répliques, chacune précédée du nom de son orateur, établi par la reconnaissance des voix et vérifié par l\'utilisateur : attribue chaque propos, argument, citation et chiffre à l\'orateur de la réplique où il est dit. Ne mets jamais sous un même nom les arguments de deux personnes.';
+        if (/^8\. /.test(ligne)) return '8. [...] marque un passage manquant ; n\'en rien déduire. Ne résume pas et ne cite pas ces marques (son coupé, pause, passage non transcrit).';
+        return ligne;
+      }).join('\n');
+    }
 
     // Structure du résumé « libre » (aucun canevas choisi).
     var STRUCTURE_RESUME = [
@@ -4010,7 +4030,16 @@
     // Consigne ajoutée quand une liste d'intervenants est donnée. Depuis l'étape 15.4 bis, le texte n'est plus étiqueté
     // par orateur (passe « tours de parole » désactivée) : la liste sert à l'orthographe des noms et au rôle de
     // l'animateur ; l'attribution suit la règle 3 (nom annoncé juste avant, sinon « un intervenant »).
-    function blocIntervenants(intervenants) {
+    // attribution 'voix' (étape 15.5b) : le texte est découpé en répliques d'après les voix reconnues par Gladia et
+    // associées aux noms par l'utilisateur ; ces étiquettes sont fiables.
+    function blocIntervenants(intervenants, attribution) {
+      if (attribution === 'voix') {
+        return [
+          intervenants && intervenants.length ? 'Intervenants (liste donnée par l\'utilisateur, avec leur rôle) :\n' +
+            intervenants.map(function (i) { return '- ' + texteIntervenant(i); }).join('\n') : '',
+          'Le texte est découpé en répliques ; chaque réplique commence par le nom de son orateur (« Nom : … »), établi par la reconnaissance des voix et vérifié par l\'utilisateur. Ces étiquettes sont fiables (règle 3) : attribue chaque propos, argument, citation et chiffre à l\'orateur de la réplique où il est dit, même si son nom n\'a pas été annoncé juste avant, y compris après [...]. « ' + NOM_VOIX_INCONNUE + ' » = voix non identifiée : ne lui donne aucun nom. Un nom prononcé à l\'intérieur d\'une réplique désigne une personne interpellée ou citée, pas l\'orateur (règle 4). Une question de l\'animateur n\'est pas une opinion. N\'utilise que les noms des étiquettes, avec cette orthographe ; tout autre nom désigne une personne citée.'
+        ].filter(Boolean).join('\n');
+      }
       if (!intervenants || !intervenants.length) return '';
       if (PASSE_TOURS_ACTIVE) {
         return [
@@ -4174,18 +4203,18 @@
 
     var INTRODUCTION_RESUME = 'Tu résumes, en français, la transcription automatique d\'un enregistrement (une réunion, une conférence, un débat…).';
 
-    function consignesResume(canevas, intervenants) {
-      return [INTRODUCTION_RESUME, '', CONSIGNES_COMMUNES, blocIntervenants(intervenants), 'Longueur : environ 10 % du texte, 300 mots au maximum' +
+    function consignesResume(canevas, intervenants, attribution) {
+      return [INTRODUCTION_RESUME, '', consignesCommunes(attribution), blocIntervenants(intervenants, attribution), 'Longueur : environ 10 % du texte, 300 mots au maximum' +
         (canevas ? ' (davantage si le canevas a beaucoup de rubriques à remplir, 500 mots au maximum).' : '.'), '', structureCanevas(canevas)].join('\n');
     }
 
-    function consignesMorceau(canevas, intervenants) {
+    function consignesMorceau(canevas, intervenants, attribution) {
       return [
         'Tu prépares, en français, le résumé intermédiaire d\'un morceau d\'une longue transcription automatique (réunion, conférence, débat…). Ces notes serviront ensuite à écrire le résumé final.',
         'Le morceau peut commencer ou finir au milieu d\'un échange : ne conclus rien sur ce qui n\'est pas dans le morceau. Tant qu\'aucun nom n\'est donné dans le morceau, l\'orateur est « un intervenant », même si le sujet ou le ton rappelle quelqu\'un.',
         '',
-        CONSIGNES_COMMUNES,
-        blocIntervenants(intervenants),
+        consignesCommunes(attribution),
+        blocIntervenants(intervenants, attribution),
         'Longueur : 200 mots au maximum' + (canevas ? ' (250 si le canevas a beaucoup de rubriques).' : '.') + ' Respecte cette limite : les notes de toutes les tranches doivent tenir ensemble dans la synthèse.',
         '',
         rubriquesIntermediaires(canevas)
@@ -4202,12 +4231,12 @@
       'F. Une recommandation ou une proposition reste une recommandation ou une proposition, même si elle revient plusieurs fois ou si plusieurs intervenants la soutiennent.'
     ].join('\n');
 
-    function consignesSynthese(motsMax, canevas, intervenants) {
+    function consignesSynthese(motsMax, canevas, intervenants, attribution) {
       return [
         'Tu écris, en français, le résumé final d\'une longue transcription automatique (réunion, conférence, débat…), à partir des résumés intermédiaires de ses morceaux, donnés dans l\'ordre chronologique.',
         '',
-        CONSIGNES_COMMUNES,
-        blocIntervenants(intervenants),
+        consignesCommunes(attribution),
+        blocIntervenants(intervenants, attribution),
         'Longueur : ' + (canevas ? Math.round(motsMax * 1.3) : motsMax) + ' mots au maximum. Ne recopie pas les minutes « [~min …] ».',
         '',
         REGLES_ASSEMBLAGE,
@@ -4216,12 +4245,12 @@
       ].join('\n');
     }
 
-    function consignesGroupe(canevas, intervenants) {
+    function consignesGroupe(canevas, intervenants, attribution) {
       return [
         'Tu fusionnes, en français, les résumés intermédiaires consécutifs d\'une partie d\'une longue transcription automatique en un seul résumé intermédiaire. Il servira ensuite, avec les autres parties, à écrire le résumé final.',
         '',
-        CONSIGNES_COMMUNES,
-        blocIntervenants(intervenants),
+        consignesCommunes(attribution),
+        blocIntervenants(intervenants, attribution),
         'Longueur : 300 mots au maximum.',
         '',
         REGLES_ASSEMBLAGE,
@@ -4519,7 +4548,7 @@
         var finMin = i + 1 < nombre ? minutesApprox(positions[i + 1], vitesse) : dureeTotale;
         var contenu = 'Morceau ' + (i + 1) + ' sur ' + nombre + ', d\'environ la minute ' + debutMin + ' à la minute ' + finMin +
           ' (sur environ ' + dureeTotale + ' min).\n\n' + morceaux[i];
-        return appelerAvecQuota(travail, consignesMorceau(travail.canevas, travail.intervenants), contenu, JETONS_MAX_REPONSE_MORCEAU,
+        return appelerAvecQuota(travail, consignesMorceau(travail.canevas, travail.intervenants, travail.attribution), contenu, JETONS_MAX_REPONSE_MORCEAU,
           'morceau ' + (i + 1) + ' sur ' + nombre + ' (minutes ' + debutMin + ' à ' + finMin + ')',
           { effort: effortResume(travail.canevas), plusCourt: 'Notes de 150 mots au maximum.' }).then(function (resultat) {
           etat.morceaux[i] = { texte: resultat.texte, modele: resultat.modele, debutMin: debutMin, finMin: finMin, coupe: !!resultat.coupe };
@@ -4537,7 +4566,7 @@
         var notes = etat.morceaux.map(function (m, i) { return blocIntermediaire(m, 'Morceau ' + (i + 1) + ' sur ' + nombre); });
         // Entrée de la synthèse : consignes + notes. Trop grosse, elle ne laisserait pas de place à la réponse
         // sous la limite de Groq par requête : les notes sont alors d'abord fusionnées en deux parties.
-        var entreeSynthese = Math.ceil((consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas, travail.intervenants).length +
+        var entreeSynthese = Math.ceil((consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas, travail.intervenants, travail.attribution).length +
           notes.join('\n\n').length) / CARACTERES_PAR_JETON);
         var tropGrosse = nombre > 2 && entreeSynthese > ENTREE_MAX_SYNTHESE;
         if (nombre <= MORCEAUX_MAX_SYNTHESE_DIRECTE && !tropGrosse) return Promise.resolve(notes);
@@ -4549,7 +4578,7 @@
           var membres = etat.morceaux.slice(g * parGroupe, (g + 1) * parGroupe);
           var contenu = 'Résumés intermédiaires consécutifs à fusionner (partie ' + (g + 1) + ' sur ' + nombreGroupes + ') :\n\n' +
             membres.map(function (m, k) { return blocIntermediaire(m, 'Morceau ' + (g * parGroupe + k + 1) + ' sur ' + nombre); }).join('\n\n');
-          return appelerAvecQuota(travail, consignesGroupe(travail.canevas, travail.intervenants), contenu, JETONS_MAX_REPONSE_RESUME,
+          return appelerAvecQuota(travail, consignesGroupe(travail.canevas, travail.intervenants, travail.attribution), contenu, JETONS_MAX_REPONSE_RESUME,
             'regroupement ' + (g + 1) + ' sur ' + nombreGroupes, { effort: effortResume(travail.canevas), plusCourt: '250 mots au maximum.' }).then(function (resultat) {
             etat.groupes[g] = { texte: resultat.texte, modele: resultat.modele,
               debutMin: membres[0].debutMin, finMin: membres[membres.length - 1].finMin };
@@ -4564,7 +4593,7 @@
 
       return etapeMorceau(0).then(etapeGroupes).then(function (blocs) {
         var contenu = 'Résumés intermédiaires, dans l\'ordre chronologique (enregistrement d\'environ ' + dureeTotale + ' min) :\n\n' + blocs.join('\n\n');
-        return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas, travail.intervenants), contenu,
+        return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas, travail.intervenants, travail.attribution), contenu,
           JETONS_MAX_REPONSE_RESUME, 'synthèse finale',
           { effort: effortResume(travail.canevas), plusCourt: 'Résumé final de ' + Math.round(motsMaxSynthese(transcription, source) * 0.7) + ' mots au maximum.' });
       }).then(function (resultat) {
@@ -4788,6 +4817,193 @@
       }).join(', ') + '.';
     }
 
+    // ---------- Voix de Gladia et texte de Whisper : recoupement et association (étape 15.5b) ----------
+    // Répliques de Gladia (début, fin, voix), triées.
+    function repliquesGladia(fiche) {
+      var transcription = fiche && fiche.reponseBrute && fiche.reponseBrute.result && fiche.reponseBrute.result.transcription;
+      return (transcription && Array.isArray(transcription.utterances) ? transcription.utterances : [])
+        .filter(function (u) { return typeof u.start === 'number' && typeof u.end === 'number' && u.end > u.start && u.speaker !== undefined && u.speaker !== null; })
+        .map(function (u) { return { debut: u.start, fin: u.end, voix: String(u.speaker) }; })
+        .sort(function (a, b) { return a.debut - b.debut; });
+    }
+
+    // Une voix par phrase du texte envoyé au résumé : celle qui parle le plus longtemps pendant la phrase (minutage
+    // Whisper). Phrase sans minutage (ou sans aucune voix pendant la phrase) : la voix de ses voisines si elles ont la
+    // même, sinon aucune (« un intervenant »). Renvoie { phrases, minutage, voix: [voix ou null], sansMinutage }.
+    function voixParPhrase(texte, minutage, repliques) {
+      var minutees = minutagePhrases(texte, minutage);
+      var debutRecherche = 0;
+      var voix = minutees.map(function (p) {
+        if (p.phrase === '[...]' || p.debut === null || p.fin === null || p.fin <= p.debut) return null;
+        var durees = {};
+        while (debutRecherche < repliques.length && repliques[debutRecherche].fin < p.debut - 60) debutRecherche++;
+        for (var k = debutRecherche; k < repliques.length && repliques[k].debut < p.fin; k++) {
+          var chevauchement = Math.min(p.fin, repliques[k].fin) - Math.max(p.debut, repliques[k].debut);
+          if (chevauchement > 0) durees[repliques[k].voix] = (durees[repliques[k].voix] || 0) + chevauchement;
+        }
+        var meilleure = null;
+        Object.keys(durees).forEach(function (v) { if (meilleure === null || durees[v] > durees[meilleure]) meilleure = v; });
+        return meilleure;
+      });
+      var sansMinutage = 0;
+      var resultat = voix.map(function (v, i) {
+        if (v !== null || minutees[i].phrase === '[...]') return v;
+        sansMinutage++;
+        var avant = null, apres = null;
+        for (var a = i - 1; a >= 0; a--) if (voix[a] !== null) { avant = voix[a]; break; }
+        for (var b = i + 1; b < voix.length; b++) if (voix[b] !== null) { apres = voix[b]; break; }
+        return avant !== null && avant === apres ? avant : null;
+      });
+      return { phrases: minutees.map(function (p) { return p.phrase; }), minutage: minutees, voix: resultat, sansMinutage: sansMinutage };
+    }
+
+    function distanceMots(a, b) {
+      var precedente = [], i, j;
+      for (j = 0; j <= b.length; j++) precedente.push(j);
+      for (i = 1; i <= a.length; i++) {
+        var ligne = [i];
+        for (j = 1; j <= b.length; j++) ligne.push(Math.min(precedente[j] + 1, ligne[j - 1] + 1, precedente[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)));
+        precedente = ligne;
+      }
+      return precedente[b.length];
+    }
+
+    // Le mot entendu ressemble-t-il à un nom de la liste ? (« Ascolovitch », « Escalovitch » → Askolovitch.)
+    function motRessemble(mot, morceauNom) {
+      if (mot === morceauNom) return true;
+      if (morceauNom.length < 5 || mot.length < 4) return false;
+      return distanceMots(mot, morceauNom) <= Math.floor(morceauNom.length * 0.3);
+    }
+
+    var EXPRESSION_DONNER_PAROLE = /(votre reaction|vous reagissez|a vous|je me tourne vers|qu en pensez|que pensez|vous avez la parole|je vous donne la parole|commencons par vous|et vous)/;
+    var EXPRESSION_ANIMATEUR = /anim|present|journalist|modera|produc/;
+
+    // Proposition automatique « voix → nom » d'après les indices du texte :
+    // - « X, votre réaction ? » (ou une phrase faite surtout du nom) puis changement de voix : la nouvelle voix est X ;
+    // - être nommé n'est pas parler : la voix qui prononce le nom de X n'est probablement pas X ;
+    // - la voix qui donne la parole est probablement l'animateur (rôle de la liste).
+    // Renvoie { association: { voix: nom ou '' }, indices: { voix: [textes] } }.
+    function proposerAssociation(phrases, voix, intervenants) {
+      var noms = intervenants.map(function (i) {
+        return normaliserPhrase(i.nom).split(' ').filter(function (m) { return m.length >= 3; });
+      });
+      var animateur = -1;
+      intervenants.forEach(function (i, k) { if (animateur < 0 && EXPRESSION_ANIMATEUR.test(normaliserPhrase(i.role))) animateur = k; });
+      var score = {}, indices = {};
+      var ajouter = function (v, k, points, indice) {
+        if (v === null || v === undefined) return;
+        score[v] = score[v] || intervenants.map(function () { return 0; });
+        score[v][k] += points;
+        if (indice) (indices[v] = indices[v] || []).push(indice);
+      };
+      phrases.forEach(function (phrase, i) {
+        var mots = normaliserPhrase(phrase).split(' ').filter(Boolean);
+        intervenants.forEach(function (intervenant, k) {
+          var cite = mots.some(function (m) { return noms[k].some(function (n) { return motRessemble(m, n); }); });
+          if (!cite) return;
+          ajouter(voix[i], k, -1);
+          var invitation = EXPRESSION_DONNER_PAROLE.test(mots.join(' ')) || /\?\s*$/.test(phrase) || mots.length <= 4;
+          if (!invitation) return;
+          for (var j = i + 1; j < Math.min(phrases.length, i + 3); j++) {
+            if (voix[j] !== null && voix[j] !== voix[i]) {
+              ajouter(voix[j], k, 3, '« ' + phrase.slice(0, 80) + ' », puis cette voix');
+              if (animateur >= 0 && animateur !== k) ajouter(voix[i], animateur, 1);
+              break;
+            }
+          }
+        });
+      });
+      // Attribution gloutonne : le meilleur couple (voix, nom) d'abord, un nom par voix.
+      var association = {}, pris = {};
+      var voixConnues = Object.keys(score);
+      voix.forEach(function (v) { if (v !== null && voixConnues.indexOf(v) < 0) voixConnues.push(v); });
+      voixConnues.forEach(function (v) { association[v] = ''; });
+      for (;;) {
+        var meilleur = null;
+        voixConnues.forEach(function (v) {
+          if (association[v]) return;
+          (score[v] || []).forEach(function (points, k) {
+            if (points > 0 && !pris[k] && (!meilleur || points > meilleur.points)) meilleur = { v: v, k: k, points: points };
+          });
+        });
+        if (!meilleur) break;
+        association[meilleur.v] = intervenants[meilleur.k].nom;
+        pris[meilleur.k] = true;
+      }
+      // Une seule voix et un seul nom restants : on les associe.
+      var voixLibres = voixConnues.filter(function (v) { return !association[v]; });
+      var nomsLibres = intervenants.filter(function (i, k) { return !pris[k]; });
+      if (voixLibres.length === 1 && nomsLibres.length === 1) {
+        association[voixLibres[0]] = nomsLibres[0].nom;
+        (indices[voixLibres[0]] = indices[voixLibres[0]] || []).push('seule voix restante pour le seul nom restant');
+      }
+      return { association: association, indices: indices };
+    }
+
+    // Temps de parole (secondes) de chaque voix et phrases typiques (2 ou 3, réparties dans le temps, de longueur moyenne).
+    function portraitsVoix(repliques, phrases, voix) {
+      var portraits = {};
+      repliques.forEach(function (r) {
+        var p = portraits[r.voix] || (portraits[r.voix] = { voix: r.voix, secondes: 0, phrases: 0, exemples: [] });
+        p.secondes += r.fin - r.debut;
+      });
+      Object.keys(portraits).forEach(function (v) {
+        var siennes = [];
+        voix.forEach(function (x, i) { if (x === v) siennes.push(i); });
+        portraits[v].phrases = siennes.length;
+        var candidates = siennes.filter(function (i) { return phrases[i].length >= 40 && phrases[i].length <= 220; });
+        if (candidates.length < 3) candidates = siennes.filter(function (i) { return phrases[i] !== '[...]'; });
+        var choisies = [];
+        [0.15, 0.5, 0.85].forEach(function (part) {
+          var i = candidates[Math.min(candidates.length - 1, Math.floor(candidates.length * part))];
+          if (i !== undefined && choisies.indexOf(i) < 0) choisies.push(i);
+        });
+        portraits[v].exemples = choisies.map(function (i) { return phrases[i]; });
+      });
+      return Object.keys(portraits).map(function (v) { return portraits[v]; }).sort(function (a, b) { return Number(a.voix) - Number(b.voix); });
+    }
+
+    var NOM_VOIX_INCONNUE = 'Un intervenant';
+
+    // Texte en répliques « Nom : … », séparées par une ligne vide. reperes : textes d'origine des « [...] », dans l'ordre
+    // (remis à leur place pour l'affichage ; laissés en « [...] » pour le résumé).
+    function texteEnRepliques(phrases, noms, reperes) {
+      var repliques = [];
+      var r = 0;
+      phrases.forEach(function (phrase, i) {
+        if (phrase === '[...]') { repliques.push({ nom: null, phrases: [reperes ? (reperes[r++] || '[...]') : '[...]'] }); return; }
+        var nom = noms[i] || NOM_VOIX_INCONNUE;
+        var derniere = repliques[repliques.length - 1];
+        if (derniere && derniere.nom === nom) derniere.phrases.push(phrase);
+        else repliques.push({ nom: nom, phrases: [phrase] });
+      });
+      return repliques.map(function (x) { return (x.nom ? x.nom + ' : ' : '') + x.phrases.join(' '); }).join('\n\n');
+    }
+
+    // Tout le recoupement pour un texte. donnees : { fiche (voixGladia), minutage, texteMinute, association }.
+    // Renvoie null si les voix ne s'appliquent pas à ce texte (pas de résultat Gladia, pas de minutage, texte modifié).
+    function textesParVoix(texte, donnees) {
+      if (!donnees || !donnees.fiche || !donnees.fiche.reponseBrute || !donnees.minutage || !donnees.minutage.length) return null;
+      if (donnees.texteMinute !== undefined && donnees.texteMinute !== null && donnees.texteMinute.trim() !== (texte || '').trim()) return null;
+      var repliques = repliquesGladia(donnees.fiche);
+      if (!repliques.length) return null;
+      var calcul = voixParPhrase(texte, donnees.minutage, repliques);
+      var association = (donnees.association && donnees.association.voix) || {};
+      var noms = calcul.voix.map(function (v) { return v === null ? '' : (association[v] || ''); });
+      var reperes = (texte.match(/\[…[^\]]*…\]/g) || []);
+      var pourResume = texteEnRepliques(calcul.phrases, noms, null);
+      return {
+        repliques: repliques, phrases: calcul.phrases, voix: calcul.voix, noms: noms, sansMinutage: calcul.sansMinutage,
+        texteResume: pourResume,
+        texteAffiche: texteEnRepliques(calcul.phrases, noms, reperes),
+        nombreRepliques: pourResume.split('\n\n').length,
+        phrasesSansNom: noms.filter(function (n, i) { return !n && calcul.phrases[i] !== '[...]'; }).length
+      };
+    }
+
+    // Texte par intervenant de chaque barre de transcription (pour le téléchargement .txt), fourni par son cadre Résumé.
+    var textesParIntervenantDesBarres = {};
+
     // Cadre Résumé d'un des trois écrans (Enregistrer, Importer, détail de l'Historique).
     // options : suffixe des identifiants, elementTexte (la transcription), lireSource, lirePassagesMuets,
     // lirePromesseEntree (numéro de l'entrée dans l'historique), occupe (transcription en cours ?).
@@ -4882,7 +5098,9 @@
                 (fiche.suppression ? fiche.suppression.erreur : '?') + ') : supprime-le dans ton espace Gladia.') +
               (garde ? ' Résultat gardé pour l\'export de diagnostic (Historique) ; il ne sert pas encore au résumé.'
                 : ' ⚠ Résultat impossible à garder dans l\'historique.');
-            afficherMessageDans(messageVoix, texteFin, fiche.suppression && fiche.suppression.faite && garde ? 'succes' : 'erreur');
+            afficherMessageDans(messageVoix, texteFin.replace(' ; il ne sert pas encore au résumé.', '. Associe maintenant chaque voix à un nom.'),
+              fiche.suppression && fiche.suppression.faite && garde ? 'succes' : 'erreur');
+            if (garde) return chargerVoix();
           });
         }).catch(function (erreur) {
           if (erreur && erreur.fiche) garder(erreur.fiche);
@@ -4934,6 +5152,173 @@
           ? 'Voix déjà reconnues le ' + formaterDateHeure(fiche.termineLe || fiche.lanceLe) + ' : ' + texteBilanVoix(bilanVoixGladia(fiche.reponseBrute)) + ' (dans l\'export de diagnostic).'
           : 'Dernier essai Gladia (' + formaterDateHeure(fiche.lanceLe) + ') : ' + (fiche.erreur || 'pas abouti').replace(/\.$/, '') + '.', fiche.reponseBrute ? '' : 'erreur');
         majBlocVoix();
+      }
+
+      // ---- Association des voix aux noms (étape 15.5b) ----
+      // donneesVoix : { fiche (voixGladia), minutage, texteMinute, association (validée, gardée avec l'entrée) }.
+      var donneesVoix = null;
+      var associationEnAttente = false; // menus changés depuis la dernière validation
+      var panneauAssociation = document.createElement('div');
+      panneauAssociation.className = 'association-voix';
+      panneauAssociation.hidden = true;
+      blocVoix.appendChild(panneauAssociation);
+
+      // Bloc replié « Voir la transcription par intervenant », sous la barre de la transcription.
+      var barreTranscription = document.getElementById('actions-transcription' + s);
+      var parIntervenant = document.createElement('details');
+      parIntervenant.className = 'tranches-resume';
+      parIntervenant.hidden = true;
+      var titreParIntervenant = document.createElement('summary');
+      titreParIntervenant.textContent = 'Voir la transcription par intervenant';
+      var texteParIntervenant = document.createElement('div');
+      texteParIntervenant.className = 'texte-tranches';
+      parIntervenant.appendChild(titreParIntervenant);
+      parIntervenant.appendChild(texteParIntervenant);
+      barreTranscription.insertAdjacentElement('afterend', parIntervenant);
+
+      function associationValidee() {
+        return !!(donneesVoix && donneesVoix.association && donneesVoix.association.valideeLe && donneesVoix.fiche &&
+          donneesVoix.association.idGladia === donneesVoix.fiche.idGladia);
+      }
+
+      // Version par intervenant du texte affiché (association validée), ou null.
+      function versionParIntervenant() {
+        if (!associationValidee()) return null;
+        return textesParVoix(options.elementTexte.textContent, donneesVoix);
+      }
+      textesParIntervenantDesBarres['actions-transcription' + s] = function () {
+        var version = versionParIntervenant();
+        return version ? version.texteAffiche : null;
+      };
+
+      function majParIntervenant() {
+        var version = versionParIntervenant();
+        parIntervenant.hidden = !version;
+        texteParIntervenant.textContent = version ? version.texteAffiche : '';
+      }
+
+      function texteDuree(secondes) { return formaterDureeComplete(Math.round(secondes)); }
+
+      function afficherAssociation() {
+        panneauAssociation.textContent = '';
+        panneauAssociation.hidden = true;
+        majParIntervenant();
+        if (!donneesVoix || !donneesVoix.fiche || !donneesVoix.fiche.reponseBrute) return;
+        var texteActuel = options.elementTexte.textContent;
+        if (!donneesVoix.minutage || !donneesVoix.minutage.length) {
+          afficherMessageDans(messageVoix, 'Voix reconnues, mais cette transcription a été faite avant la v22 (sans minutage des phrases) : retranscris l\'audio pour pouvoir associer les voix.', 'erreur');
+          majBlocVoix();
+          return;
+        }
+        var calcul = textesParVoix(texteActuel, Object.assign({}, donneesVoix, { association: null }));
+        if (!calcul) {
+          afficherMessageDans(messageVoix, 'Voix reconnues pour une autre version du texte (transcription refaite ?) : relance « Reconnaître les voix ».', 'erreur');
+          majBlocVoix();
+          return;
+        }
+        var intervenants = lireListeIntervenants(intervenantsHaut.champ.value);
+        var proposition = proposerAssociation(calcul.phrases, calcul.voix, intervenants);
+        var validee = associationValidee();
+        var choix = validee ? donneesVoix.association.voix : proposition.association;
+        var portraits = portraitsVoix(calcul.repliques, calcul.phrases, calcul.voix);
+        var titre = document.createElement('p');
+        titre.className = 'etiquette';
+        titre.textContent = 'Associer chaque voix à un nom';
+        panneauAssociation.appendChild(titre);
+        if (!intervenants.length) {
+          var aide = document.createElement('p');
+          aide.className = 'infos';
+          aide.textContent = 'Saisis d\'abord la liste des intervenants (« Nom : rôle », un par ligne) au-dessus.';
+          panneauAssociation.appendChild(aide);
+        }
+        var menus = {};
+        portraits.forEach(function (portrait) {
+          var carte = document.createElement('div');
+          carte.className = 'carte-voix';
+          var entete = document.createElement('p');
+          entete.className = 'entete-voix';
+          entete.textContent = 'Voix ' + (Number(portrait.voix) + 1) + ' · ' + texteDuree(portrait.secondes) + ' de parole · ' + portrait.phrases + ' phrases';
+          carte.appendChild(entete);
+          var liste = document.createElement('ul');
+          liste.className = 'exemples-voix';
+          portrait.exemples.forEach(function (exemple) {
+            var ligne = document.createElement('li');
+            ligne.textContent = '« ' + (exemple.length > 200 ? exemple.slice(0, 200) + '…' : exemple) + ' »';
+            liste.appendChild(ligne);
+          });
+          carte.appendChild(liste);
+          var menu = document.createElement('select');
+          menu.className = 'choix-canevas';
+          menu.setAttribute('aria-label', 'Nom de la voix ' + (Number(portrait.voix) + 1));
+          var noms = intervenants.map(function (i) { return i.nom; });
+          if (choix[portrait.voix] && noms.indexOf(choix[portrait.voix]) < 0) noms.push(choix[portrait.voix]);
+          [''].concat(noms).forEach(function (nom) {
+            var option = document.createElement('option');
+            option.value = nom;
+            option.textContent = nom || NOM_VOIX_INCONNUE + ' (non identifié)';
+            menu.appendChild(option);
+          });
+          menu.value = choix[portrait.voix] || '';
+          menu.addEventListener('change', function () {
+            associationEnAttente = true;
+            etat.textContent = 'Association modifiée : appuie sur « Valider l\'association » pour l\'utiliser.';
+          });
+          menus[portrait.voix] = menu;
+          carte.appendChild(menu);
+          var indices = proposition.indices[portrait.voix];
+          if (!validee && indices && indices.length) {
+            var indice = document.createElement('p');
+            indice.className = 'infos';
+            indice.textContent = 'Indice : ' + indices[0] + (indices.length > 1 ? ' (+' + (indices.length - 1) + ')' : '');
+            carte.appendChild(indice);
+          }
+          panneauAssociation.appendChild(carte);
+        });
+        var bouton = document.createElement('button');
+        bouton.type = 'button';
+        bouton.className = 'bouton-principal';
+        bouton.textContent = 'Valider l\'association';
+        var etat = document.createElement('p');
+        etat.className = 'infos';
+        etat.textContent = validee
+          ? 'Association validée le ' + formaterDateHeure(donneesVoix.association.valideeLe) + '. Le résumé Débat / émission l\'utilise ; « Refaire le résumé » ne renvoie rien à Gladia.'
+          : 'Proposition automatique (d\'après « X, votre réaction ? » puis changement de voix) : vérifie avec les phrases, corrige si besoin, puis valide avant le résumé.';
+        bouton.addEventListener('click', function () {
+          var voix = {};
+          Object.keys(menus).forEach(function (v) { voix[v] = menus[v].value; });
+          var association = { idGladia: donneesVoix.fiche.idGladia, voix: voix, valideeLe: Date.now(), proposition: proposition.association,
+            versionAppli: VERSION_APPLI };
+          donneesVoix.association = association;
+          associationEnAttente = false;
+          Promise.resolve(options.lirePromesseEntree()).then(function (id) {
+            if (!id) throw new Error('pas d\'entrée');
+            return mettreAJourEntree(id, { associationVoix: association });
+          }).then(function () {
+            afficherAssociation();
+          }, function () {
+            afficherAssociation();
+            etat.textContent = '⚠ Association validée, mais impossible de la garder dans l\'historique.';
+          });
+        });
+        panneauAssociation.appendChild(bouton);
+        panneauAssociation.appendChild(etat);
+        panneauAssociation.hidden = false;
+        majBlocVoix();
+      }
+
+      // Charge les voix et l'association gardées avec l'entrée (entree et diagnostic déjà lus, ou lus ici).
+      function chargerVoix(entree, diagnostic) {
+        var lecture = entree !== undefined ? Promise.resolve([entree, diagnostic])
+          : Promise.resolve(options.lirePromesseEntree()).then(function (id) {
+            return id ? Promise.all([lireEntree(id), lireDiagnostic(id)]) : [null, null];
+          });
+        return lecture.then(function (resultats) {
+          var e = resultats[0], d = resultats[1];
+          associationEnAttente = false;
+          donneesVoix = d && d.voixGladia ? { fiche: d.voixGladia, minutage: d.minutage || null, texteMinute: d.texteMinute,
+            association: e && e.associationVoix || null } : null;
+          afficherAssociation();
+        }).catch(function () {});
       }
 
       function sauverIntervenants() {
@@ -5024,6 +5409,7 @@
         var details = resume ? ['Résumé du ' + formaterDateHeure(resume.date), nomCourtModele(resume.modele)] : [];
         if (resume && 'canevas' in resume) details.push(resume.canevas ? 'Canevas : ' + resume.canevas.nom + (resume.canevas.modifie ? ' (modifié)' : '') : 'Résumé libre');
         if (resume && resume.intervenants && resume.intervenants.length) details.push(resume.intervenants.length + ' intervenants');
+        if (resume && resume.attribution) details.push('attribution par les voix (' + resume.attribution.repliques + ' répliques)');
         if (resume && resume.toursDeParole) details.push(resume.toursDeParole.repris ? 'tours de parole repris' + (resume.toursDeParole.dateTours ? ' du ' + formaterDateHeure(resume.toursDeParole.dateTours) : '') : 'tours de parole calculés');
         if (resume && resume.morceaux) details.push(resume.morceaux.length + ' tranches');
         if (resume && resume.detailModeles) details.push(resume.detailModeles);
@@ -5052,6 +5438,9 @@
         boutonsActifs(true);
         afficherMessageDans(message, '', '');
         if (!voixEnCours) afficherMessageDans(messageVoix, '', '');
+        donneesVoix = null;
+        associationEnAttente = false;
+        afficherAssociation();
         boutonReprendre.hidden = true;
         afficher(null);
       }
@@ -5146,16 +5535,32 @@
             ', maximum environ 4 h).');
           return;
         }
+        // Débat / émission avec des voix reconnues (étape 15.5b) : résumé du texte attribué, seulement avec une
+        // association validée ; rien n'est renvoyé à Gladia.
+        var voixResume = null;
+        if (canevas && canevas.id === 'debat' && donneesVoix && donneesVoix.fiche && donneesVoix.fiche.reponseBrute) {
+          if (associationEnAttente || !associationValidee()) {
+            var texteVoix = textesParVoix(transcription, Object.assign({}, donneesVoix, { association: null }));
+            if (texteVoix) {
+              signaler('Valide d\'abord l\'association des voix (sous la liste des intervenants), ou choisis un autre canevas.');
+              panneauAssociation.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+              return;
+            }
+          } else {
+            voixResume = textesParVoix(transcription, donneesVoix);
+          }
+        }
+        var attribution = voixResume ? 'voix' : '';
         // Résumé long si le texte (étiqueté, s'il y a des intervenants : environ 5 % de plus) dépasse la limite.
-        var etiqueter = PASSE_TOURS_ACTIVE && intervenants.length > 0;
-        var long = transcription.length * (etiqueter ? 1.05 : 1) > LONGUEUR_MAX_RESUME_SIMPLE;
+        var etiqueter = !voixResume && PASSE_TOURS_ACTIVE && intervenants.length > 0;
+        var long = (voixResume ? voixResume.texteResume.length : transcription.length * (etiqueter ? 1.05 : 1)) > LONGUEUR_MAX_RESUME_SIMPLE;
         var monJeton = ++jeton;
         var promesseEntree = options.lirePromesseEntree(); // capturée maintenant : l'entrée de CE texte
         var passages = options.lirePassagesMuets() || [];
         var precedent = resumeAffiche; // remis à l'écran si le nouveau résumé échoue
         // Une reprise n'est possible qu'avec le même texte ET le même canevas dans la même version.
         var empreinte = empreinteTexte(transcription) + '|' + (photo ? photo.id + ':' + photo.version : 'libre') +
-          '|' + empreinteTexte(JSON.stringify(intervenants));
+          '|' + empreinteTexte(JSON.stringify(intervenants)) + (voixResume ? '|voix:' + empreinteTexte(JSON.stringify(donneesVoix.association.voix)) : '');
         // Les tours de parole ne dépendent que du texte et des intervenants : réutilisables avec un autre canevas.
         var empreinteTours = empreinteTexte(texteEnvoye) + '|' + empreinteTexte(JSON.stringify(intervenants));
         var debut = Date.now();
@@ -5202,6 +5607,7 @@
             var dejaFaits = etat.morceaux.filter(function (m) { return m; }).length;
             travailActuel = {
               cle: resultats[0], etat: etat, essais: 0, rythme: null, annule: false, canevas: canevas, intervenants: intervenants, journal: journal,
+              attribution: attribution,
               sauver: function (e) { sauverEtat(e); },
               suivi: function (texteSuivi) {
                 if (monJeton === jeton) afficherMessageDans(message, texteSuivi + (dejaFaits ? ' (reprise : ' + dejaFaits + ' déjà faits)' : ''), '');
@@ -5209,7 +5615,7 @@
             };
             var travail = travailActuel;
             sauverEtat(etat); // trace du lancement, avant le premier appel
-            if (!etiqueter) return texteEnvoye;
+            if (!etiqueter) return voixResume ? voixResume.texteResume : texteEnvoye;
             var phrases = decouperPhrases(texteEnvoye);
             // Tours déjà faits avec la méthode actuelle (une étiquette par phrase, étape 15.3) pour ce texte et cette liste :
             // réutilisés. Ceux de la v18 (plages « début-fin ») sont refaits.
@@ -5245,7 +5651,7 @@
           }).then(function (texteAResumer) {
             var travail = travailActuel;
             if (texteAResumer.length > LONGUEUR_MAX_RESUME_SIMPLE) return resumerTexteLong(texteAResumer, source, travail);
-            return appelerAvecQuota(travail, consignesResume(canevas, intervenants), 'Transcription à résumer :\n\n' + texteAResumer,
+            return appelerAvecQuota(travail, consignesResume(canevas, intervenants, attribution), 'Transcription à résumer :\n\n' + texteAResumer,
               JETONS_MAX_REPONSE_RESUME, 'résumé', { effort: effortResume(canevas), plusCourt: '250 mots au maximum.' })
               .then(function (resultat) { resultat.secours = travail.etat.secours; return resultat; });
           }).then(function (resultat) {
@@ -5262,6 +5668,12 @@
             resume.texteEtiquete = etiquetage.texte;
             resume.toursDeParole = { repris: etiquetage.repris, dateTours: etiquetage.dateTours, methode: METHODE_TOURS, phrases: etiquetage.phrases,
               repliques: etiquetage.repliques, phrasesInconnues: etiquetage.phrasesInconnues, phrasesManquantes: etiquetage.phrasesManquantes };
+          }
+          if (voixResume) {
+            resume.attribution = { methode: 'voix (Gladia) + association validée', idGladia: donneesVoix.fiche.idGladia,
+              association: donneesVoix.association.voix, valideeLe: donneesVoix.association.valideeLe,
+              phrases: voixResume.phrases.length, phrasesSansNom: voixResume.phrasesSansNom, phrasesSansMinutage: voixResume.sansMinutage,
+              repliques: voixResume.nombreRepliques };
           }
           if (resultat.morceaux) resume.morceaux = resultat.morceaux;
           if (resultat.detailModeles) resume.detailModeles = resultat.detailModeles;
@@ -5333,7 +5745,8 @@
         majBoutonResumer: majBoutonResumer,
         definirIntervenants: definirIntervenants,
         signalerInterruption: signalerInterruption,
-        signalerVoix: signalerVoix
+        signalerVoix: signalerVoix,
+        chargerVoix: chargerVoix
       };
     }
 
@@ -6001,7 +6414,9 @@
         if (!memeEntree && entree.texte && entree.resumeEnCours) cadreResumeHistorique.signalerInterruption(entree.resumeEnCours);
         if (!memeEntree && entree.texte) {
           lireDiagnostic(entree.id).then(function (diagnostic) {
-            if (entreeDetail && entreeDetail.id === entree.id) cadreResumeHistorique.signalerVoix(diagnostic && diagnostic.voixGladia);
+            if (!entreeDetail || entreeDetail.id !== entree.id) return;
+            cadreResumeHistorique.signalerVoix(diagnostic && diagnostic.voixGladia);
+            cadreResumeHistorique.chargerVoix(entree, diagnostic);
           }).catch(function () {});
         }
         if (!memeEntree) afficherMessageDans(messageDetail, '', '');
@@ -6282,8 +6697,10 @@
             texteEtiquete: entree.resume.texteEtiquete || null,
             coupe: !!entree.resume.coupe,
             // Chaque appel au modèle de résumé : rôle, modèle, réflexion, limite, raison de fin, jetons, réponse brute.
-            appels: entree.resume.appels || null
+            appels: entree.resume.appels || null,
+            attribution: entree.resume.attribution || null
           } : null,
+          associationVoix: entree.associationVoix || null,
           // Résumé lancé mais pas terminé (en cours, échoué ou interrompu) : date, version, avancement, erreur, appels.
           resumeNonTermine: entree.resumeEnCours ? (function (r) {
             return {

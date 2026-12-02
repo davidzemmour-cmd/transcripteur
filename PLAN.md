@@ -270,7 +270,21 @@ Variante retenue : **(b) texte de Whisper (Groq, avec toutes nos réparations) +
 - Textes : 95 % de mots identiques. Gladia a ses propres fautes (« tarote », « Tom Seggeweke », « ouinuad naïrhan », « cette inquiétude » pour « cet incipit »). Les 4 passages non transcrits par Whisper sont vides chez Gladia aussi (générique, musique).
 - **Décision** : variante (b) confirmée (aussi juste que (a), moins de répliques, garde le texte validé et ses réparations).
 
-#### 15.5b — Écran d'association et résumé sur le texte attribué — **à faire**
+#### 15.5b — Écran d'association et résumé sur le texte attribué — **pull request en cours**
+- **Recoupement** : chaque phrase de Whisper va à la voix qui parle le plus longtemps pendant la phrase (minutage gardé depuis la 15.5a). Une phrase sans minutage prend la voix de ses voisines si elles ont la même, sinon « Un intervenant ».
+- **Écran d'association** (sous la liste des intervenants, canevas Débat / émission) : pour chaque voix, temps de parole, nombre de phrases, 3 phrases typiques réparties dans le temps, menu des noms de la liste (ou « Un intervenant »). Deux voix peuvent recevoir le même nom (une personne coupée en deux voix).
+- **Proposition automatique** d'après les indices : « X, votre réaction ? » (ou une phrase faite surtout du nom) puis changement de voix → la nouvelle voix est X ; la voix qui prononce un nom n'est probablement pas cette personne ; la voix qui donne la parole est probablement l'animateur. L'indice principal est affiché sous chaque voix. Sur le débat : proposition juste pour les 3 voix.
+- **Validation obligatoire** avant le résumé Débat / émission ; l'association est gardée avec l'entrée (`associationVoix`, liée au résultat Gladia). Un résultat Gladia refait demande une nouvelle association.
+- **Résumé sur le texte attribué** : répliques « Nom : … » ; les règles 3 et 8 (« qui parle ») sont remplacées : l'étiquette fait foi, même sans nom annoncé, y compris après [...]. Les autres règles restent (citer pour dénoncer, conditions, chiffres rattachés, questions réellement posées). Le résumé note l'attribution (`resume.attribution`), affichée dans ses informations.
+- **Affichage** : bloc replié « Voir la transcription par intervenant » sous la transcription (repères d'origine remis) ; le téléchargement .txt de la transcription donne cette version.
+- **Réutilisation** : résultat Gladia et association gardés avec l'entrée ; « Refaire le résumé » ne renvoie rien à Gladia.
+- Version 15.5b (v23).
+
+**Mesure sur le débat** (noms produits par l'appli, après association) : **96,0 % de phrases justes** (429 sur 447), 97,0 % hors passages incertains, 32 changements d'orateur sur 36, 54 répliques (référence : 37).
+
+**Coût estimé du résumé du débat** (d'après le résumé réel de la v20 sur le même texte étiqueté) : environ 9 appels (6 tranches, 2 regroupements, synthèse), environ 54 000 jetons Groq (36 000 envoyés, 19 000 reçus), soit un peu plus d'un quart du quota quotidien de 200 000 jetons, et environ 7 à 9 min avec la limite de 8 000 jetons par minute. Gladia : rien (résultat réutilisé).
+
+**Tests automatiques** (Chromium, vrai export du débat, fausse API Groq ; Gladia bloquée pour prouver qu'elle n'est pas appelée) : 12 vérifications (panneau, proposition juste, résumé refusé avant validation, association gardée, bloc par intervenant, consigne voix sans l'ancienne règle 3, rien envoyé à Gladia, Refaire sans Gladia, téléchargement .txt) ; les 17 vérifications de la 15.5a passent toujours.
 
 ### 15.4 — « Refaire le résumé » relance toujours, et toute erreur s'affiche — **fusionnée (v20)**
 **Constat** (export de 17 h 59, v19) : après « Refaire le résumé » sur le débat, le résumé gardé était toujours celui de la v18 (03:01 UTC), les tours de parole ceux de la v18 (méthode 1, sans date ni appels), et rien dans l'export ne montrait qu'une relance avait été tentée.
