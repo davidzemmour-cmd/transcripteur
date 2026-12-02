@@ -45,6 +45,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15.2 | Champ « Intervenants », passe « tours de parole » (plages), réflexion moyenne pour le débat, citation exacte des chiffres, réponses jamais coupées en silence, appels du résumé dans l'export ; testée en réel : 3 intervenants, synthèse complète, Mossoul juste, mais étiquetage juste à 51 % seulement |
 | 15.3 | Tours de parole : une étiquette par phrase (fenêtres de 80 phrases, réflexion haute), étiquettes et réponses brutes dans l'export |
 | 15.4 | « Refaire le résumé » relance toujours ; délai de 3 min par appel ; essai gardé et signalé ; « Reprendre le résumé interrompu » ; `resumeNonTermine` dans l'export |
+| 15.4 bis | Passe « tours de parole » désactivée ; intervenants pour l'orthographe et le rôle de l'animateur, attribution seulement si le nom est annoncé |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -222,20 +223,39 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.4 bis — Passe « tours de parole » désactivée — **pull request en cours**
+### 15.4 bis — Passe « tours de parole » désactivée — **fusionnée (v21)**
 **Test réel de la v20** (export du 2 décembre, 05 h 11, débat de 51 min, 452 phrases) : le résumé va au bout, mais la passe tours de parole échoue.
 - 32 appels, 200 255 jetons (tout le quota du jour) : 6 fenêtres sur 6 coupées en réflexion haute (4 000 jetons), puis nouvel essai en moyenne, puis partage en deux ; 3 demi-fenêtres encore coupées.
 - 80 phrases sans étiquette, 85 « ? » en tout. Répartition : Prazan 242 phrases (54 %), Askolovitch 79, Finkielkraut 46. 50 répliques au lieu de 37.
 - Grosses erreurs relevées : réponse d'Askolovitch sur le mot « génocide » et passage sur les ministres arabes donnés à Prazan, fausses répliques de l'animateur.
-- Taux de phrases justes : à mesurer quand la référence de la 15.2 sera jointe (absente du dépôt et de l'export).
+- Taux de phrases justes : 45,7 % (voir la mesure en 15.5a).
 
 **Décision** : on ne devine plus les orateurs à partir du texte.
 - Passe désactivée (`PASSE_TOURS_ACTIVE = false`, code gardé pour la 15.5).
 - Champ « Intervenants » gardé : orthographe des noms et rôle de l'animateur. Un propos n'est attribué que si le nom est annoncé juste avant (ou si la personne se nomme) ; sinon « un intervenant ».
 - Version 15.4 bis (v21).
 
-### 15.5 — Reconnaissance des voix par Gladia (option du canevas Débat / émission) — **à décider, rien de lancé**
-Points à vérifier : offre gratuite (10 h/mois ou 50 € une fois ?), données de l'offre gratuite utilisées pour l'entraînement, appel direct depuis le navigateur (CORS), 1 000 Mo et 135 min par fichier, conservation et suppression (DELETE /v2/pre-recorded/{id}). Variante recommandée : texte de Whisper + voix de Gladia, recoupés par les minutages, à confirmer sur le débat (un seul envoi à Gladia permet de mesurer les deux variantes).
+### 15.5 — Reconnaissance des voix par Gladia (option du canevas Débat / émission)
+Variante retenue : **(b) texte de Whisper (Groq, avec toutes nos réparations) + voix de Gladia**, recoupés par les minutages (une phrase va à la voix qui parle le plus longtemps pendant la phrase). En deux temps.
+
+#### 15.5a — Sonde — **pull request en cours**
+- Clé Gladia dans Réglages (facultative), gardée sur le téléphone comme la clé Groq ; « Tester la clé » dit aussi si Gladia accepte l'appel direct depuis le navigateur.
+- Bouton « 🎙 Reconnaître les voix (Gladia) » sous la liste des intervenants, pour le canevas Débat / émission, avec l'avertissement : « À réserver aux contenus publics (émissions, conférences) : avec l'offre gratuite, Gladia peut utiliser l'audio pour améliorer ses modèles. » Sur les trois écrans ; si l'audio n'est pas gardé (vidéo importée), l'appli demande le fichier d'origine.
+- **Seule la piste son part chez Gladia, jamais une vidéo entière** (comme pour Whisper, étape 11 bis) : MP4 / MOV → piste son recopiée dans un .m4a sans décodage ; autre vidéo → décodage puis .wav mono 16 kHz ; un fichier audio part tel quel. Vérifié : vidéo de 47 Mo → .m4a de 245 Ko, une seule piste son AAC de 20 s.
+- Appels conformes à la doc officielle de Gladia : `POST /v2/upload` (multipart, champ `audio`, en-tête `x-gladia-key`) → `audio_url` ; `POST /v2/pre-recorded` avec `audio_url`, `model: "solaria-3"`, `language_config: { languages: ["fr"] }` (une seule langue, pas de code switching avec solaria-3), `diarization: true`, `diarization_config: { number_of_speakers: N }` (N = nombre d'intervenants de la liste ; omis si la liste est vide) → `id`, `result_url` ; `GET /v2/pre-recorded/:id` répété jusqu'à `status: "done"`. Avancement de l'envoi en %.
+- **Suppression chez Gladia dès réception** (`DELETE /v2/pre-recorded/:id`, non décrit sur la page de la doc lue : gardé, et l'erreur s'affiche s'il échoue), même après un échec. Limites vérifiées avant l'envoi : 1 000 Mo, 2 h 15.
+- Réponse brute de Gladia (texte, voix, minutages), `number_of_speakers`, paramètres envoyés, fichier envoyé (nom, taille, méthode d'extraction), étapes et suppression gardés avec les données brutes de l'entrée et dans l'export de diagnostic (`voixGladia`). Un essai raté n'efface pas un résultat obtenu avant.
+- Message clair si l'appel direct est refusé par le navigateur.
+- **Minutage de chaque phrase Whisper gardé à travers les réparations** (phrases d'extraits comprises) : `minutageWhisper` dans l'export (éléments et phrases). Absent pour les transcriptions d'avant la v22.
+- Pas encore d'écran d'association ; le résumé n'utilise pas encore les voix.
+- Outil de mesure `outils/mesure_voix.py` (sans clé ni réseau) et référence `outils/reference_tours_debat_repliques.txt`.
+- Version 15.5a (v22).
+
+**Tests automatiques** (Chromium, fausses API Groq et Gladia) : 17 vérifications (dont paramètres conformes à la doc et piste son seule pour une vidéo) (minutage gardé et phrases minutées, bouton seulement en Débat / émission, paramètres envoyés, fichier joint entier, suppression, résultat gardé et exporté, gardé après une nouvelle transcription, appel direct refusé, test de la clé, essai raté sans effacer le résultat). Outil de mesure vérifié sur un faux résultat Gladia.
+
+**Mesure de la v20 avec l'outil** (référence de 37 répliques) : 45,7 % de phrases justes (203 sur 444), 50,5 % hors passages incertains, 10 changements d'orateur retrouvés sur 36 (la 15.2 : 51 % et 18 sur 36). L'animateur est le plus mal reconnu (34 phrases justes sur 103) ; 115 phrases d'Askolovitch données à Prazan.
+
+#### 15.5b — Écran d'association et résumé sur le texte attribué — **après la mesure de (a) et (b)**
 
 ### 15.4 — « Refaire le résumé » relance toujours, et toute erreur s'affiche — **fusionnée (v20)**
 **Constat** (export de 17 h 59, v19) : après « Refaire le résumé » sur le débat, le résumé gardé était toujours celui de la v18 (03:01 UTC), les tours de parole ceux de la v18 (méthode 1, sans date ni appels), et rien dans l'export ne montrait qu'une relance avait été tentée.
