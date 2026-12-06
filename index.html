@@ -4210,7 +4210,8 @@
     var REGLE_ANCRAGE_NOTES = [
       'Ancrage (obligatoire) : chaque position, accord, désaccord et chiffre est appuyé par une citation exacte entre guillemets, recopiée mot pour mot d\'une réplique de la personne concernée (15 mots au plus), suivie de sa nature entre crochets : [affirme], [rapporte] (elle cite l\'idée de quelqu\'un pour la critiquer ou la discuter) ou [question].',
       'Exemple : - Prazan juge le mot génocide politique : « sioniste génocidaire est un pléonasme dans la bouche de ceux qui l\'emploient » [affirme]',
-      'Un accord ou un désaccord cite les deux personnes, chacune avec sa citation. Une question n\'est jamais une opinion. Une idée citée pour être critiquée n\'est pas soutenue par celui qui la cite. N\'écris jamais « tous » ou « unanimement » sans nommer chaque personne avec sa citation. Garde les citations des notes telles quelles en fusionnant.'
+      'Un accord ou un désaccord cite les deux personnes, chacune avec sa citation. Une question n\'est jamais une opinion. Une idée citée pour être critiquée n\'est pas soutenue par celui qui la cite. N\'écris jamais « tous » ou « unanimement » sans nommer chaque personne avec sa citation. Garde les citations des notes telles quelles en fusionnant.',
+      'Qualifications et responsabilités : quand une personne qualifie un acteur, un événement ou un camp (elle choisit un mot, une étiquette), conteste le mot d\'une autre, ou attribue ou rejette la responsabilité d\'un fait, note-le dans « Position de chaque intervenant » avec sa citation exacte, même si ce n\'est pas le sujet principal du passage.'
     ].join('\n');
 
     var FORMAT_ANCRE = [
@@ -4484,7 +4485,7 @@
     // État d'un résumé, gardé dans l'historique pour pouvoir reprendre après une interruption :
     // { empreinte, orateurs: [un par phrase, null = pas encore étiquetée], morceaux: [{ texte, modele }], groupes: [{ texte, modele }], secours, secoursDepuis }
     function nouvelEtatResumeLong(empreinte) {
-      return { empreinte: empreinte, orateurs: null, phrasesManquantes: 0, morceaux: [], groupes: [], secours: false, secoursDepuis: '' };
+      return { empreinte: empreinte, orateurs: null, phrasesManquantes: 0, morceaux: [], groupes: [], synthese: null, desaccords: null, relecture: {}, secours: false, secoursDepuis: '' };
     }
 
     // Appel avec gestion du quota : attente automatique si elle est courte (limite par minute),
@@ -4547,8 +4548,8 @@
         }
         if (erreur.modeleIndisponible && options.sansSecours) {
           var arret = erreurTranscription('Le modèle principal (' + nomCourtModele(MODELE_RESUME) + ') est indisponible ou à court de quota' +
-            (attente ? ' (reprise possible dans ' + formaterAttente(attente) + ')' : '') + '. Pour un débat, ce ' + libelle.replace(/^synthèse finale$/, 'résumé final') + ' l\'attend : le modèle de secours le rend trop pauvre. ' +
-            'Réessaie plus tard.');
+            (attente ? ' (reprise possible dans ' + formaterAttente(attente) + ')' : '') + '. Pour un débat, l\'étape « ' + libelle +
+            ' » ne se fait pas avec le modèle de secours : le résultat serait trop pauvre. Réessaie plus tard.');
           arret.quota = erreur.quota;
           throw arret;
         }
@@ -4571,6 +4572,114 @@
       return attendreQuota(Math.min(attente, ATTENTE_MAX_AUTOMATIQUE) + 1, function (restant) {
         if (!travail.annule) travail.suivi('Résumé : pause imposée par la limite par minute de Groq. Suite (' + libelle + ') dans ' + formaterAttente(restant) + '…');
       });
+    }
+
+    // ---------- Désaccords entre tranches et relecture du sens (étape 15.6b) ----------
+    // Deux appels au modèle principal seulement (jamais au modèle de secours), pour le résumé ancré d'un débat.
+    var JETONS_MAX_REPONSE_DESACCORDS = 1800;
+    var JETONS_MAX_REPONSE_RELECTURE = 2200;
+    var ENTREE_MAX_RELECTURE = 3600;          // jetons de points et passages par appel de relecture
+
+    function consignesDesaccords(intervenants) {
+      return [
+        'Tu cherches, en français, les oppositions entre deux personnes dans les notes d\'un débat, prises tranche par tranche. Une opposition peut se trouver entre deux tranches éloignées : compare les positions de toutes les tranches.',
+        intervenants && intervenants.length ? 'Intervenants (orthographe à respecter) :\n' + intervenants.map(function (i) { return '- ' + texteIntervenant(i); }).join('\n') : '',
+        'Deux types d\'opposition à chercher en priorité :',
+        '1. Une qualification : une personne emploie un mot ou une étiquette pour un acteur, un événement ou un camp, et une autre la refuse, la nie ou affirme le contraire.',
+        '2. Une responsabilité : deux personnes ne désignent pas les mêmes responsables d\'un fait, ou l\'une rejette ce que l\'autre attribue.',
+        'Règles : chaque camp est appuyé par une citation exacte, recopiée mot pour mot des notes (15 mots au plus), dite par cette personne ; sans citation des deux côtés, pas d\'opposition. N\'invente rien et ne rapproche pas deux propos sur des sujets différents. Une idée que quelqu\'un cite pour la critiquer n\'est pas la sienne. 3 oppositions au plus. « principal » : true pour celle qui sépare le plus les invités entre eux (pas l\'animateur), une seule.',
+        'Réponds uniquement par un objet JSON : {"desaccords": [{"idee": "…", "principal": true, "personnes": [{"nom": "…", "position": "…", "citation": "…"}, {"nom": "…", "position": "…", "citation": "…"}]}]}. Aucune opposition claire : {"desaccords": []}.'
+      ].filter(Boolean).join('\n');
+    }
+
+    var CONSIGNES_RELECTURE = [
+      'Tu relis, en français, des points d\'un résumé de débat. Pour chaque point, tu reçois ce que le résumé affirme et le passage réel de la transcription (la phrase concernée et ses voisines, chacune avec le nom de son orateur).',
+      'Juge uniquement si le passage soutient le point, dans ce sens-là :',
+      '- « soutient » : le passage dit bien cela.',
+      '- « deforme » : le passage parle du même sujet, mais le point dit plus, moins ou autre chose (verbe plus fort ou plus faible, par exemple « refuse » pour « peu importe », « utilise » pour « dénonce » ; chiffre rattaché à un autre lieu ou à une autre personne ; généralisation).',
+      '- « contredit » : le passage dit le contraire.',
+      'Ne juge ni la vérité des propos, ni l\'intérêt du point. En cas de doute entre « soutient » et « deforme », choisis « deforme ».',
+      'Réponds uniquement par un objet JSON : {"verdicts": [{"id": "…", "verdict": "soutient", "raison": "une phrase de 20 mots au plus"}]}. Un verdict par point, avec son identifiant.'
+    ].join('\n');
+
+    // Positions et désaccords de chaque tranche (le reste des notes n'est pas nécessaire) ; notes entières si ces rubriques
+    // ne sont pas trouvées.
+    function sectionsPourDesaccords(texte) {
+      var lignes = (texte || '').split('\n'), gardees = [], garde = false;
+      lignes.forEach(function (l) {
+        if (/^\s*[\p{L}][^\n:]{2,60}\s*:\s*$/u.test(l) || /^\s*[\p{L}][^\n:]{2,60}\s*:\s*$/u.test(l.trim())) {
+          garde = /^\s*(position|points? de d[ée]saccord)/i.test(l);
+        }
+        if (garde) gardees.push(l);
+      });
+      return gardees.length ? gardees.join('\n') : texte;
+    }
+
+    function lireJsonModele(texte) {
+      var debut = (texte || '').indexOf('{'), fin = (texte || '').lastIndexOf('}');
+      if (debut < 0 || fin <= debut) return null;
+      try { return JSON.parse(texte.slice(debut, fin + 1)); } catch (e) { return null; }
+    }
+
+    // Oppositions entre tranches (une fois par résumé ; gardées dans l'état pour « Reprendre »).
+    function chercherDesaccords(travail, morceaux) {
+      var etat = travail.etat;
+      if (Array.isArray(etat.desaccords)) return Promise.resolve(etat.desaccords);
+      var contenu = 'Notes de chaque tranche (positions et désaccords) :\n\n' + morceaux.map(function (m, i) {
+        return '=== Tranche ' + (i + 1) + ' (minutes ' + m.debutMin + ' à ' + m.finMin + ') ===\n' + sectionsPourDesaccords(m.texte);
+      }).join('\n\n');
+      return appelerAvecQuota(travail, consignesDesaccords(travail.intervenants), contenu, JETONS_MAX_REPONSE_DESACCORDS,
+        'désaccords entre tranches', { effort: 'low', sansSecours: true, plusCourt: '2 oppositions au plus.' }).then(function (resultat) {
+        var donnees = lireJsonModele(resultat.texte);
+        if (donnees && Array.isArray(donnees.desaccords)) { etat.desaccords = donnees.desaccords; etat.desaccordsErreur = ''; }
+        else { etat.desaccords = []; etat.desaccordsErreur = 'réponse illisible (JSON attendu)'; }
+        travail.sauver(etat);
+        return etat.desaccords;
+      });
+    }
+
+    function normaliserVerdict(texte) {
+      var v = normaliserPhrase(texte);
+      return v === 'soutient' ? 'soutient' : v === 'contredit' ? 'contredit' : v === 'deforme' ? 'deforme' : null;
+    }
+
+    // Relecture du sens : les points gardés par la vérification en code, avec leur passage réel, sont relus par le modèle.
+    // Renvoie { verdicts: { id: { verdict, raison } }, illisibles: nombre de réponses sans verdict utilisable }.
+    function relirePoints(travail, items) {
+      var etat = travail.etat;
+      etat.relecture = etat.relecture || {};
+      var restants = items.filter(function (it) { return !etat.relecture[it.id]; });
+      var lots = [], courant = [], taille = 0;
+      restants.forEach(function (it) {
+        var t = Math.ceil((it.enonce.length + it.passage.length + 40) / CARACTERES_PAR_JETON);
+        if (courant.length && taille + t > ENTREE_MAX_RELECTURE) { lots.push(courant); courant = []; taille = 0; }
+        courant.push(it); taille += t;
+      });
+      if (courant.length) lots.push(courant);
+      var illisibles = 0;
+      function lot(n) {
+        if (n >= lots.length) return Promise.resolve();
+        var contenu = lots[n].map(function (it) {
+          return '### ' + it.id + '\nPoint du résumé : ' + it.enonce + '\nPassage de la transcription :\n' + it.passage;
+        }).join('\n\n');
+        return appelerAvecQuota(travail, CONSIGNES_RELECTURE, contenu, JETONS_MAX_REPONSE_RELECTURE,
+          'relecture du sens' + (lots.length > 1 ? ' (' + (n + 1) + ' sur ' + lots.length + ')' : ''),
+          { effort: 'low', sansSecours: true, plusCourt: 'Raisons de 10 mots au plus.' }).then(function (resultat) {
+          var donnees = lireJsonModele(resultat.texte);
+          var verdicts = donnees && Array.isArray(donnees.verdicts) ? donnees.verdicts : [];
+          var vus = 0;
+          verdicts.forEach(function (v) {
+            var id = v && typeof v.id === 'string' ? v.id.trim() : '', verdict = v ? normaliserVerdict(v.verdict) : null;
+            if (!verdict || !lots[n].some(function (it) { return it.id === id; })) return;
+            etat.relecture[id] = { verdict: verdict, raison: (typeof v.raison === 'string' ? v.raison.trim() : '') || '(sans raison donnée)' };
+            vus++;
+          });
+          illisibles += lots[n].length - vus;
+          travail.sauver(etat);
+          return lot(n + 1);
+        });
+      }
+      return lot(0).then(function () { return { verdicts: etat.relecture, illisibles: illisibles }; });
     }
 
     function minutesApprox(position, vitesse) { return Math.round(position / vitesse); }
@@ -4639,13 +4748,26 @@
 
       return etapeMorceau(0).then(etapeGroupes).then(function (blocs) {
         var contenu = 'Résumés intermédiaires, dans l\'ordre chronologique (enregistrement d\'environ ' + dureeTotale + ' min) :\n\n' + blocs.join('\n\n');
+        // Synthèse déjà faite (reprise après une interruption pendant les appels suivants) : réutilisée.
+        if (etat.synthese) return Promise.resolve(etat.synthese);
         return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas, travail.intervenants, travail.attribution), contenu,
           JETONS_MAX_REPONSE_RESUME, 'synthèse finale',
           { effort: effortResume(travail.canevas), sansSecours: estAncre(travail.canevas, travail.attribution), plusCourt: estAncre(travail.canevas, travail.attribution)
             ? 'JSON plus court : 2 positions par personne, citations de 12 mots au plus, 3 points à retenir.'
-            : 'Résumé final de ' + Math.round(motsMaxSynthese(transcription, source) * 0.7) + ' mots au maximum.' });
+            : 'Résumé final de ' + Math.round(motsMaxSynthese(transcription, source) * 0.7) + ' mots au maximum.' }).then(function (resultat) {
+          if (estAncre(travail.canevas, travail.attribution) && !resultat.coupe) {
+            etat.synthese = { texte: resultat.texte, modele: resultat.modele, coupe: false, secours: false };
+            travail.sauver(etat);
+          }
+          return resultat;
+        });
+      }).then(function (resultat) {
+        if (!estAncre(travail.canevas, travail.attribution)) return resultat;
+        return chercherDesaccords(travail, etat.morceaux).then(function (desaccords) { resultat.desaccords = desaccords; return resultat; });
       }).then(function (resultat) {
         return {
+          desaccords: resultat.desaccords || [],
+          desaccordsErreur: etat.desaccordsErreur || '',
           texte: resultat.texte,
           modele: resultat.modele,
           coupe: !!resultat.coupe || etat.morceaux.some(function (m) { return m && m.coupe; }),
@@ -5202,20 +5324,51 @@
       return meilleure;
     }
 
-    // Passage réel d'une phrase autour des mots retrouvés : la phrase entière si elle est courte, sinon 25 mots environ.
-    function extraitDePhrase(ctx, occurrence, phrase) {
-      var texte = ctx.phrases[phrase] || '';
-      var motsTexte = texte.split(/\s+/).filter(Boolean);
-      if (motsTexte.length <= 30) return texte.trim();
-      var premiers = [], k;
-      for (k = 0; k < ctx.whisper.mots.length; k++) if (ctx.whisper.mots[k].phrase === phrase) premiers.push(k);
-      var dansPhrase = occurrence.mots.filter(function (x) { return ctx.whisper.mots[x].phrase === phrase; });
-      var total = premiers.length || 1;
-      var debut = Math.floor((dansPhrase[0] - premiers[0]) / total * motsTexte.length);
-      var fin = Math.ceil((dansPhrase[dansPhrase.length - 1] - premiers[0] + 1) / total * motsTexte.length);
-      var milieu = Math.round((debut + fin) / 2);
-      var a = Math.max(0, Math.min(debut - 4, milieu - 12)), b = Math.min(motsTexte.length, Math.max(fin + 4, milieu + 13));
-      return (a > 0 ? '… ' : '') + motsTexte.slice(a, b).join(' ').replace(/[,;:]$/, '') + (b < motsTexte.length ? ' …' : '');
+    // Mots d'origine d'une phrase (avec ponctuation et majuscules) rattachés aux mots du flux : jetons[k] = mot d'origine du
+    // k-ième mot normalisé de la phrase.
+    function jetonsDePhrase(ctx, phrase) {
+      ctx.cacheJetons = ctx.cacheJetons || {};
+      if (ctx.cacheJetons[phrase]) return ctx.cacheJetons[phrase];
+      var origine = (ctx.phrases[phrase] || '').split(/\s+/).filter(Boolean), plat = [];
+      origine.forEach(function (t, i) {
+        normaliserPhrase(t.replace(/%/g, ' pourcent ')).split(' ').filter(Boolean).forEach(function (m) { plat.push({ m: m, jeton: i }); });
+      });
+      var mots = fusionnerNombres(plat), premier = -1, nombre = 0;
+      for (var k = 0; k < ctx.whisper.mots.length; k++) {
+        if (ctx.whisper.mots[k].phrase === phrase) { if (premier < 0) premier = k; nombre++; }
+        else if (premier >= 0) break;
+      }
+      return (ctx.cacheJetons[phrase] = { origine: origine, mots: mots, premier: premier, exact: mots.length === nombre, nombre: nombre });
+    }
+
+    // Étape 15.6b : passage réel réduit aux mots retrouvés de la citation, avec 5 mots de contexte au plus de chaque côté
+    // (10 au plus en tout), tels qu'ils sont écrits dans la transcription.
+    var MOTS_CONTEXTE_PAR_COTE = 5;
+    function extraitCourt(ctx, occurrence, phrase, contexte) {
+      var cote = contexte || MOTS_CONTEXTE_PAR_COTE;
+      var info = jetonsDePhrase(ctx, phrase), longueur = info.origine.length;
+      if (!longueur) return '';
+      var positions = occurrence.mots.filter(function (x) { return ctx.whisper.mots[x].phrase === phrase; }).map(function (x) { return x - info.premier; });
+      if (!positions.length) return info.origine.slice(0, 2 * cote).join(' ') + (longueur > 2 * cote ? ' …' : '');
+      var versJeton = function (k) { return info.exact ? info.mots[k].jeton : Math.min(longueur - 1, Math.floor(k / Math.max(1, info.nombre) * longueur)); };
+      var a = versJeton(Math.min.apply(null, positions)), b = versJeton(Math.max.apply(null, positions));
+      var debut = Math.max(0, a - cote), fin = Math.min(longueur - 1, b + cote);
+      return (debut > 0 ? '… ' : '') + info.origine.slice(debut, fin + 1).join(' ') + (fin < longueur - 1 ? ' …' : '');
+    }
+
+    // Étape 15.6b : passage réel montré à la relecture du sens (et gardé avec le point écarté) : la phrase des mots cités
+    // (30 mots de contexte au plus de chaque côté) et ses deux voisines (25 mots au plus), chacune avec son orateur.
+    function passageElargi(ctx, occurrence, phrase) {
+      var voisine = function (p, fin) {
+        var mots = (ctx.phrases[p] || '').split(/\s+/).filter(Boolean);
+        return mots.length <= 25 ? mots.join(' ') : fin ? '… ' + mots.slice(-25).join(' ') : mots.slice(0, 25).join(' ') + ' …';
+      };
+      var ligne = function (p, texte) { return (ctx.noms[p] || NOM_VOIX_INCONNUE) + ' : ' + texte; };
+      var lignes = [];
+      if (ctx.phrases[phrase - 1] && ctx.phrases[phrase - 1] !== '[...]') lignes.push(ligne(phrase - 1, voisine(phrase - 1, true)));
+      lignes.push(ligne(phrase, extraitCourt(ctx, occurrence, phrase, 30)));
+      if (ctx.phrases[phrase + 1] && ctx.phrases[phrase + 1] !== '[...]') lignes.push(ligne(phrase + 1, voisine(phrase + 1, false)));
+      return lignes.join('\n');
     }
 
     function texteMinute(secondes) { return secondes === null || secondes === undefined ? '' : formaterDuree(secondes); }
@@ -5249,14 +5402,14 @@
       if (g.score < SEUIL_CITATION && w.score < SEUIL_CITATION) {
         // Étape 15.6b : citation inexacte, mais une phrase réelle en est proche → elle la remplace, si la personne l'a dite.
         if (!sansRetablir && w.score >= SEUIL_CITATION_RETABLIE) {
-          var reelle = extraitDePhrase(ctx, w, phraseDeLaCitation(ctx.whisper, w));
+          var reelle = extraitCourt(ctx, w, phraseDeLaCitation(ctx.whisper, w));
           var verdictReel = verifierCitation(ctx, nom, reelle, nature, true);
           if (verdictReel.etat !== 'introuvable' && verdictReel.etat !== 'mauvaise personne') {
             return Object.assign(verdictReel, { retablie: reelle, citationModele: citation,
               detail: verdictReel.detail + ' ; citation du modèle inexacte, remplacée par la phrase réelle' });
           }
         }
-        var proche = w.score >= 0.4 && w.mots.length ? extraitDePhrase(ctx, w, phraseDeLaCitation(ctx.whisper, w)) : '';
+        var proche = w.score >= 0.4 && w.mots.length ? extraitCourt(ctx, w, phraseDeLaCitation(ctx.whisper, w)) : '';
         return { etat: 'introuvable', procheDe: proche, detail: 'citation introuvable dans la transcription' +
           (proche ? ' (passage le plus proche : « ' + proche.slice(0, 160) + ' »)' : '') };
       }
@@ -5284,7 +5437,11 @@
         else if (memeNom(ctx.noms[phrase - 1], nom) || memeNom(ctx.noms[phrase + 1], nom)) resultat = { etat: 'limite', minute: minuteW, detail: 'en limite de réplique' };
         else resultat = { etat: 'mauvaise personne', minute: minuteW, detail: 'dite par ' + (nomPhrase || NOM_VOIX_INCONNUE) + ', pas par ' + nom };
       }
-      if (w.score >= SEUIL_CITATION_RETABLIE && w.mots.length) resultat.phrase = phraseDeLaCitation(ctx.whisper, w);
+      if (w.score >= SEUIL_CITATION_RETABLIE && w.mots.length) {
+        resultat.phrase = phraseDeLaCitation(ctx.whisper, w);
+        resultat.extrait = extraitCourt(ctx, w, resultat.phrase);
+        resultat.passage = passageElargi(ctx, w, resultat.phrase);
+      }
       if (resultat.etat === 'mauvaise personne') return resultat;
       // Nature : question et propos rapporté, d'après la phrase qui contient les mots cités (texte de Whisper).
       if (w.score >= SEUIL_CITATION) {
@@ -5313,7 +5470,7 @@
     function citationAffichee(citation, verdict) {
       if (verdict.etat === 'introuvable') return citation + ' (citation non retrouvée)';
       return '« ' + (verdict.retablie || citation) + ' »' + (verdict.minute !== undefined && verdict.minute !== null ? ' (' + texteMinute(verdict.minute) + ')' : '') +
-        (verdict.retablie ? ' (citation rétablie d\'après la transcription)' : '') +
+        (verdict.extraitSeul ? ' (extrait de la transcription)' : verdict.retablie ? ' (citation rétablie d\'après la transcription)' : '') +
         (verdict.etat === 'limite' ? ' (non vérifié : limite de réplique)' : '');
     }
 
@@ -5348,15 +5505,21 @@
     // forme. Rien ne disparaît en silence : les points retirés (contraires au texte) et les points non vérifiés (citation
     // introuvable, « À retenir » sans appui) sont gardés à part avec leur raison.
     // Renvoie { texte, verification } ou null si la réponse n'est pas un JSON lisible.
-    function verifierResumeAncre(reponse, ctx) {
+    // options (étape 15.6b) : { desaccords (oppositions trouvées entre tranches, vérifiées comme les autres), relecture
+    // (verdicts de la relecture du sens : { identifiant: { verdict, raison } }, absente à la première passe) }.
+    // La première passe (sans relecture) liste les points à relire (verification.aRelire) ; la seconde applique les verdicts.
+    function verifierResumeAncre(reponse, ctx, options) {
+      options = options || {};
       var donnees = lireJsonResume(reponse);
       if (!donnees) return null;
+      var relecture = options.relecture || null, aRelire = [];
+      donnees.desaccords = (Array.isArray(donnees.desaccords) ? donnees.desaccords : []).concat(Array.isArray(options.desaccords) ? options.desaccords : []);
       var retires = [], nonVerifies = [], points = [];
-      var bilan = { verifiees: 0, limites: 0, retablies: 0, nonRetrouvees: 0, retires: 0, nonVerifies: 0 };
+      var bilan = { verifiees: 0, limites: 0, retablies: 0, nonRetrouvees: 0, retires: 0, nonVerifies: 0, relus: 0, nonRelus: 0, ecartesParRelecture: 0 };
       var noter = function (rubrique, texte, verdict) {
         points.push({ rubrique: rubrique, texte: texte, etat: verdict.etat, minute: verdict.minute === undefined ? null : verdict.minute,
           detail: verdict.detail || '', retablie: verdict.retablie || null });
-        if (verdict.retablie) bilan.retablies++;
+        if (verdict.retablie && !verdict.extraitSeul) bilan.retablies++;
         else if (verdict.etat === 'verifiee') bilan.verifiees++;
         else if (verdict.etat === 'limite') bilan.limites++;
       };
@@ -5371,7 +5534,25 @@
       var nomsListe = ctx.intervenants.map(function (i) { return i.nom; });
       // Points gardés, par identifiant (pour les appuis de « À retenir ») : { noms }.
       var gardesParId = {};
-      var identifiant = function (x, lettre, k) { return chaine(x && x.id) || lettre + (k + 1); };
+      // Identifiants fixés d'avance pour chaque point (même résultat aux deux passes) ; ceux du modèle servent aux « appuis ».
+      var idsPris = {};
+      var identifiant = function (x, lettre, k) {
+        var id = chaine(x && x.id);
+        if (!/^[A-Z]\d{1,3}$/.test(id) || id.charAt(0) !== lettre || idsPris[id]) id = lettre + (k + 1);
+        while (idsPris[id]) id += 'b';
+        idsPris[id] = true;
+        return id;
+      };
+      // Relecture du sens : un point jugé « déformé » ou « contredit » est mis de côté, avec la raison et le passage réel.
+      var juger = function (item) {
+        if (!relecture) return { ecarte: false };
+        var v = item && relecture[item.id];
+        if (!v) { bilan.nonRelus++; return { ecarte: false }; }
+        bilan.relus++;
+        if (v.verdict === 'soutient') return { ecarte: false };
+        return { ecarte: true, raison: 'relecture du sens (' + (v.verdict === 'contredit' ? 'le passage dit le contraire' : 'le point déforme le passage') + ') : ' +
+          v.raison + ' | Passage réel : « ' + item.passage.replace(/\n/g, ' / ') + ' »' };
+      };
 
       var lignes = [];
       lignes.push('Sujet : ' + verifierCitationsLegeresDans(chaine(donnees.sujet), ctx.whisper).texte);
@@ -5382,6 +5563,7 @@
       lignes.push('', 'Position de chaque intervenant :');
       var parPersonne = {};
       (Array.isArray(donnees.positions) ? donnees.positions : []).forEach(function (p, k) {
+        var id = identifiant(p, 'P', k);
         var nom = nomListe(chaine(p.nom)), idee = chaine(p.idee), citation = chaine(p.citation), nature = chaine(p.nature) || 'affirme';
         var prefixe = nature === 'question' ? 'Question — ' : nature === 'rapporte' ? 'Idée citée pour la discuter — ' : '';
         var descriptif = nom + ' : ' + prefixe + idee;
@@ -5389,8 +5571,12 @@
         var verdict = verifierCitation(ctx, nom, citation, nature);
         if (ETATS_RETIRES.indexOf(verdict.etat) >= 0) { retirer('Positions', descriptif + ' « ' + citation + ' »', verdict.etat + ' : ' + verdict.detail); return; }
         if (verdict.etat === 'introuvable') { bilan.nonRetrouvees++; mettreDeCote('Positions', descriptif + ' « ' + citation + ' »', verdict.detail); return; }
+        var item = verdict.passage ? { id: id, enonce: descriptif, passage: verdict.passage } : null;
+        if (item) aRelire.push(item);
+        var jugement = juger(item);
+        if (jugement.ecarte) { mettreDeCote('Positions', descriptif + ' « ' + citation + ' »', jugement.raison); return; }
         noter('Positions', descriptif, verdict);
-        gardesParId[identifiant(p, 'P', k)] = { noms: [nom] };
+        gardesParId[id] = { noms: [nom] };
         (parPersonne[nom] = parPersonne[nom] || []).push(prefixe + idee + ' — ' + citationAffichee(citation, verdict));
       });
       nomsListe.concat(Object.keys(parPersonne).filter(function (n) { return nomsListe.indexOf(n) < 0; })).forEach(function (nom) {
@@ -5404,6 +5590,7 @@
       var traiterCollectif = function (rubrique, liste, lettre) {
         var gardes = [];
         (Array.isArray(liste) ? liste : []).forEach(function (a, k) {
+          var id = identifiant(a, lettre, k);
           var idee = chaine(a.idee);
           var personnes = (Array.isArray(a.personnes) ? a.personnes : []).map(function (x) {
             return { nom: nomListe(chaine(x.nom)), citation: chaine(x.citation), position: chaine(x.position) };
@@ -5425,8 +5612,16 @@
               ? 'citation inexacte (phrase réelle : « ' + verdicts[echec].retablie.slice(0, 160) + ' »)' : verdicts[echec].detail));
             return;
           }
+          var items = personnes.map(function (x, j) {
+            return verdicts[j].passage ? { id: id + '.' + (j + 1), passage: verdicts[j].passage,
+              enonce: x.nom + (x.position ? ' (' + x.position + ')' : '') + ' — ' + (lettre === 'A' ? 'point d\'accord : ' : 'point de désaccord : ') + idee } : null;
+          });
+          items.forEach(function (it) { if (it) aRelire.push(it); });
+          var jugements = items.map(juger), ecarte = -1;
+          jugements.forEach(function (jg, j) { if (ecarte < 0 && jg.ecarte) ecarte = j; });
+          if (ecarte >= 0) { mettreDeCote(rubrique, descriptif, personnes[ecarte].nom + ' : ' + jugements[ecarte].raison); return; }
           verdicts.forEach(function (v, j) { noter(rubrique, idee + ' — ' + personnes[j].nom, v); });
-          gardesParId[identifiant(a, lettre, k)] = { noms: distincts };
+          gardesParId[id] = { noms: distincts };
           gardes.push({ principal: !!a.principal, personnes: personnes, texte: '- ' + idee + ' : ' + personnes.map(function (x, j) {
             return x.nom + (x.position ? ' (' + x.position + ')' : '') + ' ' + citationAffichee(x.citation, verdicts[j]);
           }).join(' ; ') });
@@ -5456,6 +5651,7 @@
       // Faits et chiffres
       var faits = [];
       (Array.isArray(donnees.faits) ? donnees.faits : []).forEach(function (f, k) {
+        var id = identifiant(f, 'F', k);
         var nom = nomListe(chaine(f.nom)), fait = chaine(f.fait), citation = chaine(f.citation);
         var descriptif = 'Selon ' + nom + ', ' + fait;
         var verdict = verifierCitation(ctx, nom, citation, 'fait');
@@ -5464,14 +5660,20 @@
         // Description qui ajoute un chiffre ou un nom absent du passage : remplacée par la phrase réelle.
         var ajouts = ajoutsAuPassage(ctx, fait, verdict.phrase);
         if (ajouts.length) {
-          verdict = Object.assign({}, verdict, { retablie: verdict.retablie || ctx.phrases[verdict.phrase].trim(),
+          verdict = Object.assign({}, verdict, { extraitSeul: !verdict.retablie, retablie: verdict.retablie || verdict.extrait || ctx.phrases[verdict.phrase].trim(),
             detail: verdict.detail + ' ; description du modèle écartée (' + ajouts.join(', ') + ' absent du passage)' });
           descriptif = 'Selon ' + nom;
         }
+        var itemFait = !ajouts.length && verdict.passage ? { id: id, enonce: descriptif, passage: verdict.passage } : null;
+        if (itemFait) aRelire.push(itemFait);
+        var jugementFait = ajouts.length ? { ecarte: false } : juger(itemFait);
+        if (jugementFait.ecarte) { mettreDeCote('Faits et chiffres', descriptif + ' « ' + citation + ' »', jugementFait.raison); return; }
+        if (ajouts.length) mettreDeCote('Faits et chiffres', 'Selon ' + nom + ', ' + fait + ' « ' + citation + ' »',
+          'description du modèle écartée : « ' + ajouts.join(' », « ') + ' » absent du passage réel (« ' + (verdict.extrait || verdict.retablie) + ' »). Le résumé affiche seulement l\'extrait.');
         noter('Faits et chiffres', descriptif + (ajouts.length ? ' (description écartée : ' + fait + ')' : ''), verdict);
-        gardesParId[identifiant(f, 'F', k)] = { noms: [nom] };
+        gardesParId[id] = { noms: [nom] };
         faits.push('- ' + descriptif + ' — ' + citationAffichee(citation, verdict.etat === 'question' ? Object.assign({}, verdict, { etat: 'verifiee' }) : verdict) +
-          (ajouts.length ? ' (description du modèle écartée : « ' + ajouts.join(' », « ') + ' » absent du passage)' : ''));
+          (ajouts.length ? ' (description du modèle écartée, voir « Points non vérifiés »)' : ''));
       });
       if (faits.length) { lignes.push('', 'Faits et chiffres cités :'); lignes = lignes.concat(faits); }
 
@@ -5505,8 +5707,17 @@
         ', ' + pluriel(bilan.retires, 'point') + ' retiré' + (bilan.retires > 1 ? 's' : '') +
         (bilan.nonVerifies ? ', ' + pluriel(bilan.nonVerifies, 'point') + ' non vérifié' + (bilan.nonVerifies > 1 ? 's' : '') + ' mis de côté' : '') +
         (bilan.retires || bilan.nonVerifies ? ' (voir les blocs repliés sous le résumé)' : '') + '.';
+      var avertissements = options.avertissements || [];
+      if (relecture) {
+        bilan.ecartesParRelecture = nonVerifies.filter(function (x) { return /relecture du sens/.test(x.raison); }).length;
+        texteBilan += ' Relecture du sens : ' + pluriel(bilan.relus, 'point') + ' relu' + (bilan.relus > 1 ? 's' : '') +
+          (bilan.nonRelus ? ', ' + pluriel(bilan.nonRelus, 'point') + ' non relu' + (bilan.nonRelus > 1 ? 's' : '') : '') +
+          ', ' + pluriel(bilan.ecartesParRelecture, 'point') + ' mis de côté.';
+      }
+      avertissements.forEach(function (a) { lignes.push('', '⚠ ' + a); });
       lignes.push('', texteBilan);
-      return { texte: lignes.join('\n'), verification: { mode: 'ancré', bilan: bilan, texteBilan: texteBilan, points: points, retires: retires, nonVerifies: nonVerifies } };
+      return { texte: lignes.join('\n'), verification: { mode: 'ancré', bilan: bilan, texteBilan: texteBilan, points: points, retires: retires,
+        nonVerifies: nonVerifies, aRelire: aRelire, relecture: relecture, desaccordsAjoutes: options.desaccords || [], avertissements: avertissements } };
     }
 
     // Vérification légère (canevas sans voix) : chaque citation entre guillemets (3 mots ou plus) doit exister dans le
@@ -6030,13 +6241,15 @@
         if (!etat) return { morceaux: 0, phrases: 0 };
         return {
           morceaux: (etat.morceaux || []).filter(function (m) { return m; }).length,
+          synthese: !!etat.synthese,
           phrases: Array.isArray(etat.orateurs) ? etat.orateurs.filter(function (o) { return o !== null && o !== undefined; }).length : 0
         };
       }
 
       function texteFaits(faits) {
         return (faits.phrases ? ' Phrases déjà étiquetées (tours de parole) : ' + faits.phrases + ' (gardées).' : '') +
-          (faits.morceaux ? ' Tranches déjà résumées : ' + faits.morceaux + ' (gardées).' : '');
+          (faits.morceaux ? ' Tranches déjà résumées : ' + faits.morceaux + ' (gardées).' : '') +
+          (faits.synthese ? ' Synthèse déjà faite (gardée).' : '');
       }
 
       // Affiche un résumé lancé auparavant et jamais terminé (échec, ou appli fermée / mise en veille pendant le travail).
@@ -6221,10 +6434,16 @@
           }).then(function (texteAResumer) {
             var travail = travailActuel;
             if (texteAResumer.length > LONGUEUR_MAX_RESUME_SIMPLE) return resumerTexteLong(texteAResumer, source, travail);
+            var ancre = estAncre(canevas, attribution);
+            if (ancre && travail.etat.synthese) return Promise.resolve(Object.assign({ secours: false }, travail.etat.synthese));
             return appelerAvecQuota(travail, consignesResume(canevas, intervenants, attribution), 'Transcription à résumer :\n\n' + texteAResumer,
-              JETONS_MAX_REPONSE_RESUME, 'résumé', { effort: effortResume(canevas), plusCourt: estAncre(canevas, attribution)
+              JETONS_MAX_REPONSE_RESUME, 'résumé', { effort: effortResume(canevas), sansSecours: ancre, plusCourt: ancre
                 ? 'JSON plus court : 2 positions par personne, citations de 12 mots au plus, 3 points à retenir.' : '250 mots au maximum.' })
-              .then(function (resultat) { resultat.secours = travail.etat.secours; return resultat; });
+              .then(function (resultat) {
+                resultat.secours = travail.etat.secours;
+                if (ancre && !resultat.coupe) { travail.etat.synthese = { texte: resultat.texte, modele: resultat.modele, coupe: false, secours: false }; travail.sauver(travail.etat); }
+                return resultat;
+              });
           }).then(function (resultat) {
             resultat.journal = travailActuel ? travailActuel.journal : [];
             return resultat;
@@ -6233,20 +6452,35 @@
         // Étape 15.6 : vérification des citations (ancrée avec les voix pour un débat, légère sinon).
         calcul = calcul.then(function (resultat) {
           var verifie = null;
-          if (estAncre(canevas, attribution)) {
-            verifie = verifierResumeAncre(resultat.texte, contexteVerification(transcription, donneesVoix, voixResume, intervenants));
-            if (!verifie) {
-              verifie = verifierCitationsLegeres(resultat.texte, transcription);
-              verifie.verification.erreur = 'réponse du modèle illisible (JSON attendu) : vérification légère seulement';
-              verifie.texte = '⚠ Synthèse non structurée : citations vérifiées seulement pour leur existence.\n\n' + verifie.texte;
-            }
-            verifie.verification.reponseBrute = resultat.texte;
-          } else {
+          var termine = function () {
+            resultat.texte = verifie.texte;
+            resultat.verification = verifie.verification;
+            return resultat;
+          };
+          if (!estAncre(canevas, attribution)) { verifie = verifierCitationsLegeres(resultat.texte, transcription); return termine(); }
+          var contexte = contexteVerification(transcription, donneesVoix, voixResume, intervenants);
+          var avertissements = [];
+          if (resultat.desaccordsErreur) avertissements.push('Désaccords entre tranches : ' + resultat.desaccordsErreur + ' ; seuls les désaccords de la synthèse sont affichés.');
+          var desaccordsAjoutes = resultat.desaccords || [];
+          // Première passe (en code) : points gardés et passages réels ; relecture du sens par le modèle ; seconde passe.
+          verifie = verifierResumeAncre(resultat.texte, contexte, { desaccords: desaccordsAjoutes, avertissements: avertissements });
+          if (!verifie) {
             verifie = verifierCitationsLegeres(resultat.texte, transcription);
+            verifie.verification.erreur = 'réponse du modèle illisible (JSON attendu) : vérification légère seulement';
+            verifie.texte = '⚠ Synthèse non structurée : citations vérifiées seulement pour leur existence.\n\n' + verifie.texte;
+            verifie.verification.reponseBrute = resultat.texte;
+            return termine();
           }
-          resultat.texte = verifie.texte;
-          resultat.verification = verifie.verification;
-          return resultat;
+          var points = verifie.verification.aRelire;
+          if (!points.length) { verifie.verification.reponseBrute = resultat.texte; return termine(); }
+          var travailRelecture = travailActuel;
+          return relirePoints(travailRelecture, points).then(function (lecture) {
+            if (lecture.illisibles) avertissements.push('Relecture du sens : ' + lecture.illisibles + ' point' + (lecture.illisibles > 1 ? 's' : '') +
+              ' sans verdict utilisable (gardés, marqués « non relus » dans le bilan).');
+            verifie = verifierResumeAncre(resultat.texte, contexte, { desaccords: desaccordsAjoutes, relecture: lecture.verdicts, avertissements: avertissements });
+            verifie.verification.reponseBrute = resultat.texte;
+            return termine();
+          });
         });
 
         calcul.then(function (resultat) {
@@ -6295,7 +6529,7 @@
           travailActuel = null;
           boutonsActifs(true);
           var faits = compterFaits(etatLong);
-          var reprenable = !!(faits.morceaux || faits.phrases);
+          var reprenable = !!(faits.morceaux || faits.phrases || faits.synthese);
           if (reprenable) texteErreur += texteFaits(faits) + ' « Reprendre le résumé interrompu » continue sans les refaire.';
           afficher(precedent);
           afficherMessageDans(message, texteErreur, 'erreur');

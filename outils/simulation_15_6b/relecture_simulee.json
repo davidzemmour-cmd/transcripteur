@@ -1,0 +1,30 @@
+{
+ "SIMULE": "Verdicts de la relecture SIMULÉS (aucun appel réel) : ce qu'un modèle attentif devrait répondre. Tout point non listé est « soutient ».",
+ "regles": [
+  {
+   "si": "refuse d.utiliser le mot g[ée]nocide",
+   "verdict": "deforme",
+   "raison": "Il dit se moquer du mot et que ce sera un génocide si une cour le dit : il ne le refuse pas."
+  },
+  {
+   "si": "utilise pour d[ée]noncer|l.utilise",
+   "verdict": "deforme",
+   "raison": "Il juge le mot abject et en dénonce l'usage par d'autres : il ne l'emploie pas lui-même."
+  },
+  {
+   "si": "20 % des citoyens palestiniens à Gaza",
+   "verdict": "deforme",
+   "raison": "Le chiffre concerne les citoyens arabes d'Israël, pas Gaza."
+  },
+  {
+   "si": "Askolovitch \\(refuse\\)",
+   "verdict": "deforme",
+   "raison": "Il dit se moquer du mot et que ce sera un génocide si une cour le dit : il ne le refuse pas."
+  },
+  {
+   "si": "Prazan \\(utilise\\)",
+   "verdict": "deforme",
+   "raison": "Il juge le mot abject et en dénonce l'usage par d'autres : il ne l'emploie pas lui-même."
+  }
+ ]
+}
