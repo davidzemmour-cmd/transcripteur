@@ -570,7 +570,7 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.6 (v24)';
+    var VERSION_APPLI = '15.6b (v25)';
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -4215,7 +4215,7 @@
 
     var FORMAT_ANCRE = [
       'Réponds uniquement par un objet JSON valide (pas de Markdown, aucun texte autour), de cette forme :',
-      '{"sujet": "…", "positions": [{"nom": "…", "idee": "…", "nature": "affirme", "citation": "…"}], "accords": [{"idee": "…", "personnes": [{"nom": "…", "citation": "…"}, {"nom": "…", "citation": "…"}]}], "desaccords": [{"idee": "…", "principal": true, "personnes": [{"nom": "…", "position": "…", "citation": "…"}, {"nom": "…", "position": "…", "citation": "…"}]}], "faits": [{"nom": "…", "fait": "…", "citation": "…"}], "a_retenir": ["…"]}',
+      '{"sujet": "…", "positions": [{"id": "P1", "nom": "…", "idee": "…", "nature": "affirme", "citation": "…"}], "accords": [{"id": "A1", "idee": "…", "personnes": [{"nom": "…", "citation": "…"}, {"nom": "…", "citation": "…"}]}], "desaccords": [{"id": "D1", "idee": "…", "principal": true, "personnes": [{"nom": "…", "position": "…", "citation": "…"}, {"nom": "…", "position": "…", "citation": "…"}]}], "faits": [{"id": "F1", "nom": "…", "fait": "…", "citation": "…"}], "a_retenir": [{"texte": "…", "appuis": ["P1", "D1"]}]}',
       'Règles du JSON :',
       '- « citation » : recopiée mot pour mot des notes ou de la transcription, 15 mots au plus, prise dans une réplique de la personne nommée. Sans citation, pas de point.',
       '- « nature » : « affirme » (la personne soutient l\'idée), « rapporte » (elle cite l\'idée de quelqu\'un pour la critiquer ou la discuter ; « idee » le dit, par exemple « dénonce l\'idée que… »), « question » (elle pose une question : jamais une opinion). Pour l\'animateur, distingue ses questions de ses opinions.',
@@ -4223,7 +4223,8 @@
       '- Accords et désaccords : au moins deux personnes, chacune avec sa citation. N\'invente aucun accord : un accord n\'existe que si chacun le dit. Désaccords : commence par le désaccord principal entre les invités (« principal »: true pour lui seul).',
       '- « tous », « unanimement », « l\'ensemble » : interdits sans nommer chaque personne avec sa citation.',
       '- Faits et chiffres : chacun avec qui le cite, ce à quoi il se rapporte, et la citation où il est dit.',
-      '- « a_retenir » : 3 à 5 points essentiels, sans attribution nouvelle.',
+      '- « id » : P1, P2… pour les positions, A1… pour les accords, D1… pour les désaccords, F1… pour les faits.',
+      '- « a_retenir » : 3 à 5 points essentiels ; chacun donne dans « appuis » les « id » des points ci-dessus qui le fondent, et ne nomme que leurs auteurs. Un point sans appui ne sera pas affiché. Jamais « les trois intervenants », « les invités » ni « tous ».',
       '- « sujet » : une ou deux phrases.'
     ].join('\n');
 
@@ -4499,7 +4500,8 @@
       if (travail.annule) return Promise.reject(erreurTranscription('Résumé annulé.'));
       options = options || {};
       var etat = travail.etat;
-      var modele = etat.secours ? MODELE_RESUME_SECOURS : MODELE_RESUME;
+      // sansSecours (étape 15.6b) : regroupements et synthèse du résumé ancré, jamais avec le modèle de secours.
+      var modele = etat.secours && !options.sansSecours ? MODELE_RESUME_SECOURS : MODELE_RESUME;
       var effort = relance ? (options.effortRelance || 'low') : (options.effort || 'low');
       var consignesEnvoyees = relance ? consignes + '\n\nIMPORTANT : une première réponse a dépassé la longueur permise. ' + (options.plusCourt || 'Sois nettement plus bref.') : consignes;
       var jetonsEntree = Math.ceil((consignesEnvoyees.length + contenu.length) / CARACTERES_PAR_JETON);
@@ -4525,6 +4527,9 @@
       }, function (erreur) {
         if (travail.annule) throw erreur;
         var attente = erreur.attenteSecondes;
+        // Étape 15.6b : chaque refus est noté (cause d'un passage au modèle de secours).
+        (travail.journal = travail.journal || []).push({ role: libelle, modele: modele, erreur: erreur.message || String(erreur),
+          quota: !!erreur.quota, attenteSecondes: attente === undefined ? null : attente, modeleIndisponible: !!erreur.modeleIndisponible });
         if (erreur.quota && travail.essais < 4 && (attente === null || attente === undefined || attente <= ATTENTE_MAX_AUTOMATIQUE)) {
           travail.essais++;
           var delai = (attente === null || attente === undefined) ? 20 : Math.ceil(attente) + 1;
@@ -4539,6 +4544,13 @@
           travail.essais++;
           travail.suivi('Résumé : Groq ne répond pas, nouvel essai (' + libelle + ')…');
           return appelerAvecQuota(travail, consignes, contenu, jetonsMax, libelle, options, relance);
+        }
+        if (erreur.modeleIndisponible && options.sansSecours) {
+          var arret = erreurTranscription('Le modèle principal (' + nomCourtModele(MODELE_RESUME) + ') est indisponible ou à court de quota' +
+            (attente ? ' (reprise possible dans ' + formaterAttente(attente) + ')' : '') + '. Pour un débat, ce ' + libelle.replace(/^synthèse finale$/, 'résumé final') + ' l\'attend : le modèle de secours le rend trop pauvre. ' +
+            'Réessaie plus tard.');
+          arret.quota = erreur.quota;
+          throw arret;
         }
         if (erreur.modeleIndisponible && !etat.secours) {
           etat.secours = true;
@@ -4611,7 +4623,9 @@
           var contenu = 'Résumés intermédiaires consécutifs à fusionner (partie ' + (g + 1) + ' sur ' + nombreGroupes + ') :\n\n' +
             membres.map(function (m, k) { return blocIntermediaire(m, 'Morceau ' + (g * parGroupe + k + 1) + ' sur ' + nombre); }).join('\n\n');
           return appelerAvecQuota(travail, consignesGroupe(travail.canevas, travail.intervenants, travail.attribution), contenu, JETONS_MAX_REPONSE_RESUME,
-            'regroupement ' + (g + 1) + ' sur ' + nombreGroupes, { effort: effortResume(travail.canevas), plusCourt: '250 mots au maximum.' }).then(function (resultat) {
+            'regroupement ' + (g + 1) + ' sur ' + nombreGroupes, estAncre(travail.canevas, travail.attribution)
+              ? { effort: 'low', sansSecours: true, plusCourt: '250 mots au maximum.' }
+              : { effort: effortResume(travail.canevas), plusCourt: '250 mots au maximum.' }).then(function (resultat) {
             etat.groupes[g] = { texte: resultat.texte, modele: resultat.modele,
               debutMin: membres[0].debutMin, finMin: membres[membres.length - 1].finMin };
             travail.sauver(etat);
@@ -4627,7 +4641,7 @@
         var contenu = 'Résumés intermédiaires, dans l\'ordre chronologique (enregistrement d\'environ ' + dureeTotale + ' min) :\n\n' + blocs.join('\n\n');
         return appelerAvecQuota(travail, consignesSynthese(motsMaxSynthese(transcription, source), travail.canevas, travail.intervenants, travail.attribution), contenu,
           JETONS_MAX_REPONSE_RESUME, 'synthèse finale',
-          { effort: effortResume(travail.canevas), plusCourt: estAncre(travail.canevas, travail.attribution)
+          { effort: effortResume(travail.canevas), sansSecours: estAncre(travail.canevas, travail.attribution), plusCourt: estAncre(travail.canevas, travail.attribution)
             ? 'JSON plus court : 2 positions par personne, citations de 12 mots au plus, 3 points à retenir.'
             : 'Résumé final de ' + Math.round(motsMaxSynthese(transcription, source) * 0.7) + ' mots au maximum.' });
       }).then(function (resultat) {
@@ -5039,18 +5053,76 @@
     // Un flux de mots normalisés (minuscules, sans accents ni ponctuation), chacun avec son temps, son orateur et sa phrase.
     // Une citation est cherchée dans le flux avec une tolérance sur les lettres (« géonocidaire » ≈ « génocidaire »).
     var SEUIL_CITATION = 0.85;
-    var MOTS_MIN_CITATION = 3;
+    var SEUIL_CITATION_RETABLIE = 0.6;   // en dessous de SEUIL_CITATION : la phrase réelle la plus proche remplace la citation
+    var MOTS_MIN_CITATION = 3;           // 2 suffisent si l'un est un chiffre (« 19 députés »)
+    var MOTS_INTERCALES_MAX = 3;         // mots ajoutés au milieu d'une citation (« 20 % des citoyens, un peu plus, sont… »)
     var EXPRESSION_PROPOS_RAPPORTE = /\b(disent|disait|il dit|elle dit|on dit|comme dit|ecrit|ecrivait|selon|je cite|cette idee qu|cette idee que|l idee qu|l idee que|pretend|pretendent|affirment|soutiennent|on entend|cette phrase|ce slogan)\b/;
+
+    // Étape 15.6b : nombres comparés sous une seule forme. « 10 000 » = « 10000 », « 20% » = « 20 % » = « 20 pour cent »,
+    // « dix-neuf » = « 19 ». Appliqué de la même façon à la citation et à la transcription.
+    var NOMBRES_EN_LETTRES = { zero: 0, deux: 2, trois: 3, quatre: 4, cinq: 5, six: 6, sept: 7, huit: 8, neuf: 9, dix: 10, onze: 11,
+      douze: 12, treize: 13, quatorze: 14, quinze: 15, seize: 16, vingt: 20, vingts: 20, trente: 30, quarante: 40, cinquante: 50,
+      soixante: 60, cent: 100, cents: 100, mille: 1000 };
+
+    // liste : [{ m, … }] (mots normalisés) → même forme, nombres fusionnés (les autres champs sont ceux du premier mot).
+    function fusionnerNombres(liste) {
+      var sortie = [];
+      for (var i = 0; i < liste.length; i++) {
+        var x = liste[i], m = x.m;
+        if ((m === 'pour' && liste[i + 1] && /^cents?$/.test(liste[i + 1].m)) || m === 'pourcents') {
+          sortie.push(Object.assign({}, x, { m: 'pourcent' }));
+          if (m === 'pour') i++;
+          continue;
+        }
+        if (/^\d+$/.test(m)) {
+          var chiffres = m;
+          while (chiffres.length <= 9 && liste[i + 1] && /^\d{3}$/.test(liste[i + 1].m)) chiffres += liste[++i].m;
+          sortie.push(Object.assign({}, x, { m: String(Number(chiffres)) }));
+          continue;
+        }
+        if (NOMBRES_EN_LETTRES[m] === undefined) { sortie.push(x); continue; }
+        var total = 0, courant = 0, j = i;
+        while (j < liste.length) {
+          var mot = liste[j].m, n = NOMBRES_EN_LETTRES[mot];
+          if (mot === 'et' && liste[j + 1] && (liste[j + 1].m === 'un' || liste[j + 1].m === 'une' || liste[j + 1].m === 'onze') && j > i) { j++; continue; }
+          if ((mot === 'un' || mot === 'une') && j > i && liste[j - 1].m === 'et') n = 1;
+          if (n === undefined) break;
+          if (n === 100) courant = (courant || 1) * 100;
+          else if (n === 1000) { total += (courant || 1) * 1000; courant = 0; }
+          else if (n === 20 && courant % 100 === 4) courant += 76;   // quatre-vingt(s)
+          else courant += n;
+          j++;
+        }
+        sortie.push(Object.assign({}, x, { m: String(total + courant) }));
+        i = j - 1;
+      }
+      return sortie;
+    }
+
+    function motsDeCitation(texte) {
+      var t = (texte || '').replace(/%/g, ' pourcent ').replace(/(\d)[\s  .](?=\d{3}(?!\d))/g, '$1');
+      return fusionnerNombres(normaliserPhrase(t).split(' ').filter(Boolean).map(function (m) { return { m: m }; }))
+        .map(function (x) { return x.m; });
+    }
+
+    function citationAssezLongue(mots) {
+      return mots.length >= MOTS_MIN_CITATION || (mots.length >= 2 && mots.some(function (m) { return /\d/.test(m); }));
+    }
+
+    // Noms comparés sans accents ni majuscules (« Michael Prazan » = « Michaël Prazan »).
+    function memeNom(a, b) { return !!a && !!b && normaliserPhrase(a) === normaliserPhrase(b); }
 
     function fluxDeMots(elements) {
       // elements : [{ texte, temps, nom, phrase }] → mots [{ m, temps, nom, phrase }] et index mot → positions
-      var mots = [], index = {};
+      var bruts = [];
       elements.forEach(function (e) {
-        normaliserPhrase(e.texte).split(' ').filter(Boolean).forEach(function (m) {
-          (index[m] = index[m] || []).push(mots.length);
-          mots.push({ m: m, temps: e.temps, nom: e.nom, phrase: e.phrase });
+        var t = (e.texte || '').replace(/%/g, ' pourcent ').replace(/(\d)[\s  .](?=\d{3}(?!\d))/g, '$1');
+        normaliserPhrase(t).split(' ').filter(Boolean).forEach(function (m) {
+          bruts.push({ m: m, temps: e.temps, nom: e.nom, phrase: e.phrase });
         });
       });
+      var mots = fusionnerNombres(bruts), index = {};
+      mots.forEach(function (x, k) { (index[x.m] = index[x.m] || []).push(k); });
       return { mots: mots, index: index };
     }
 
@@ -5060,30 +5132,90 @@
       return longueur ? 1 - distanceMots(a, b) / longueur : 1;
     }
 
-    // Meilleure occurrence : { score, debut, fin } (positions dans flux.mots, fin exclue).
+    function motProche(a, b) {
+      if (a === b) return true;
+      if (a.length < 4 || b.length < 4 || Math.abs(a.length - b.length) > 3) return false;
+      return ressemblance(a, b) >= 0.75;   // « geonocidaire » ≈ « genocidaire »
+    }
+
+    // Plus longue suite commune (mots proches, dans l'ordre) : positions retenues dans fenetre.
+    function motsAlignes(fenetre, c) {
+      var L = fenetre.length, n = c.length, t = [], i, j;
+      for (i = 0; i <= L; i++) { t.push([]); for (j = 0; j <= n; j++) t[i].push(0); }
+      for (i = 1; i <= L; i++) for (j = 1; j <= n; j++) {
+        t[i][j] = motProche(fenetre[i - 1], c[j - 1]) ? t[i - 1][j - 1] + 1 : Math.max(t[i - 1][j], t[i][j - 1]);
+      }
+      var positions = [];
+      for (i = L, j = n; i > 0 && j > 0;) {
+        if (motProche(fenetre[i - 1], c[j - 1]) && t[i][j] === t[i - 1][j - 1] + 1) { positions.unshift(i - 1); i--; j--; }
+        else if (t[i - 1][j] >= t[i][j - 1]) i--;
+        else j--;
+      }
+      return positions;
+    }
+
+    // Meilleure occurrence : { score, debut, fin, mots } (positions dans flux.mots, fin exclue ; mots : positions des mots
+    // qui correspondent vraiment à la citation). Deux mesures, la meilleure l'emporte : ressemblance des lettres (fautes de
+    // transcription) et mots communs dans l'ordre, avec au plus MOTS_INTERCALES_MAX mots ajoutés.
     function trouverCitation(citation, flux) {
-      var c = normaliserPhrase(citation).split(' ').filter(Boolean);
-      var meilleure = { score: 0, debut: -1, fin: -1 };
-      if (!c.length) return meilleure;
+      var c = motsDeCitation(citation), n = c.length;
+      var meilleure = { score: 0, debut: -1, fin: -1, mots: [] };
+      if (!n) return meilleure;
       var cible = c.join(' ');
+      // Points de départ : les trois mots de la citation les plus rares dans le flux.
+      var reperes = c.map(function (mot, k) { return { k: k, positions: flux.index[mot] || [] }; })
+        .filter(function (r) { return r.positions.length; })
+        .sort(function (a, b) { return a.positions.length - b.positions.length; }).slice(0, 3);
       var departs = {};
-      c.slice(0, 3).forEach(function (mot, k) {
-        (flux.index[mot] || []).forEach(function (j) { departs[j - k] = true; });
+      reperes.forEach(function (r) {
+        r.positions.forEach(function (j) { for (var d = -MOTS_INTERCALES_MAX; d <= 1; d++) departs[j - r.k + d] = true; });
       });
       Object.keys(departs).forEach(function (cle) {
-        var depart = Number(cle);
-        [-1, 0, 1].forEach(function (d) {
-          var a = depart + d;
-          if (a < 0) return;
-          [c.length - 1, c.length, c.length + 1].forEach(function (n) {
-            if (n <= 0 || a + n > flux.mots.length) return;
-            var texte = flux.mots.slice(a, a + n).map(function (x) { return x.m; }).join(' ');
-            var score = ressemblance(texte, cible);
-            if (score > meilleure.score) meilleure = { score: score, debut: a, fin: a + n };
-          });
-        });
+        var a = Number(cle);
+        if (a < 0) return;
+        for (var L = Math.max(1, n - 2); L <= n + MOTS_INTERCALES_MAX; L++) {
+          if (a + L > flux.mots.length) break;
+          var fenetre = flux.mots.slice(a, a + L).map(function (x) { return x.m; });
+          var alignes = motsAlignes(fenetre, c);
+          if (alignes.length < n / 2) continue;
+          var ajoutes = L - alignes.length;
+          var scoreMots = ajoutes <= MOTS_INTERCALES_MAX ? alignes.length / n - 0.02 * ajoutes : 0;
+          var scoreLettres = L >= n - 1 && L <= n + 1 ? ressemblance(fenetre.join(' '), cible) : 0;
+          var score = Math.max(scoreMots, scoreLettres);
+          if (score > meilleure.score) {
+            meilleure = { score: score, debut: a, fin: a + L, mots: alignes.map(function (k) { return a + k; }) };
+          }
+        }
       });
       return meilleure;
+    }
+
+    // Phrase (Whisper) qui contient le plus de mots de la citation retrouvée : c'est elle qui dit si la citation est une
+    // question (étape 15.6b : la phrase suivante, même une question du même orateur, ne compte pas).
+    function phraseDeLaCitation(flux, occurrence) {
+      var compte = {}, meilleure = null;
+      (occurrence.mots.length ? occurrence.mots : [occurrence.debut]).forEach(function (k) {
+        var p = flux.mots[k].phrase;
+        compte[p] = (compte[p] || 0) + 1;
+        if (meilleure === null || compte[p] > compte[meilleure]) meilleure = p;
+      });
+      return meilleure;
+    }
+
+    // Passage réel d'une phrase autour des mots retrouvés : la phrase entière si elle est courte, sinon 25 mots environ.
+    function extraitDePhrase(ctx, occurrence, phrase) {
+      var texte = ctx.phrases[phrase] || '';
+      var motsTexte = texte.split(/\s+/).filter(Boolean);
+      if (motsTexte.length <= 30) return texte.trim();
+      var premiers = [], k;
+      for (k = 0; k < ctx.whisper.mots.length; k++) if (ctx.whisper.mots[k].phrase === phrase) premiers.push(k);
+      var dansPhrase = occurrence.mots.filter(function (x) { return ctx.whisper.mots[x].phrase === phrase; });
+      var total = premiers.length || 1;
+      var debut = Math.floor((dansPhrase[0] - premiers[0]) / total * motsTexte.length);
+      var fin = Math.ceil((dansPhrase[dansPhrase.length - 1] - premiers[0] + 1) / total * motsTexte.length);
+      var milieu = Math.round((debut + fin) / 2);
+      var a = Math.max(0, Math.min(debut - 4, milieu - 12)), b = Math.min(motsTexte.length, Math.max(fin + 4, milieu + 13));
+      return (a > 0 ? '… ' : '') + motsTexte.slice(a, b).join(' ').replace(/[,;:]$/, '') + (b < motsTexte.length ? ' …' : '');
     }
 
     function texteMinute(secondes) { return secondes === null || secondes === undefined ? '' : formaterDuree(secondes); }
@@ -5107,42 +5239,60 @@
     }
 
     // Vérifie qu'une citation a bien été dite par nom. Renvoie { etat: 'verifiee' | 'limite' | 'introuvable' |
-    // 'mauvaise personne' | 'question' | 'propos rapporté', minute, detail }.
-    function verifierCitation(ctx, nom, citation, nature) {
-      var mots = normaliserPhrase(citation).split(' ').filter(Boolean);
-      if (mots.length < MOTS_MIN_CITATION) return { etat: 'introuvable', detail: 'citation absente ou trop courte (moins de 3 mots)' };
+    // 'mauvaise personne' | 'question' | 'propos rapporté', minute, detail, retablie (passage réel qui remplace une
+    // citation inexacte), procheDe (pour une citation introuvable : passage le plus proche, s'il y en a un) }.
+    function verifierCitation(ctx, nom, citation, nature, sansRetablir) {
+      var mots = motsDeCitation(citation);
+      if (!citationAssezLongue(mots)) return { etat: 'introuvable', detail: 'citation absente ou trop courte (moins de 3 mots, ou 2 avec un chiffre)' };
       var g = trouverCitation(citation, ctx.gladia);
       var w = trouverCitation(citation, ctx.whisper);
-      if (g.score < SEUIL_CITATION && w.score < SEUIL_CITATION) return { etat: 'introuvable', detail: 'citation introuvable dans la transcription' };
+      if (g.score < SEUIL_CITATION && w.score < SEUIL_CITATION) {
+        // Étape 15.6b : citation inexacte, mais une phrase réelle en est proche → elle la remplace, si la personne l'a dite.
+        if (!sansRetablir && w.score >= SEUIL_CITATION_RETABLIE) {
+          var reelle = extraitDePhrase(ctx, w, phraseDeLaCitation(ctx.whisper, w));
+          var verdictReel = verifierCitation(ctx, nom, reelle, nature, true);
+          if (verdictReel.etat !== 'introuvable' && verdictReel.etat !== 'mauvaise personne') {
+            return Object.assign(verdictReel, { retablie: reelle, citationModele: citation,
+              detail: verdictReel.detail + ' ; citation du modèle inexacte, remplacée par la phrase réelle' });
+          }
+        }
+        var proche = w.score >= 0.4 && w.mots.length ? extraitDePhrase(ctx, w, phraseDeLaCitation(ctx.whisper, w)) : '';
+        return { etat: 'introuvable', procheDe: proche, detail: 'citation introuvable dans la transcription' +
+          (proche ? ' (passage le plus proche : « ' + proche.slice(0, 160) + ' »)' : '') };
+      }
       var resultat = null;
       if (g.score >= SEUIL_CITATION) {
         var compte = {};
-        ctx.gladia.mots.slice(g.debut, g.fin).forEach(function (x) { compte[x.nom || NOM_VOIX_INCONNUE] = (compte[x.nom || NOM_VOIX_INCONNUE] || 0) + 1; });
+        (g.mots.length ? g.mots : [g.debut]).forEach(function (k) {
+          var x = ctx.gladia.mots[k];
+          compte[x.nom || NOM_VOIX_INCONNUE] = (compte[x.nom || NOM_VOIX_INCONNUE] || 0) + 1;
+        });
         var dominant = Object.keys(compte).sort(function (a, b) { return compte[b] - compte[a]; })[0];
-        var minute = ctx.gladia.mots[g.debut].temps;
-        if (dominant === nom) resultat = { etat: 'verifiee', minute: minute, detail: 'voix de ' + nom + ' pendant les mots cités' };
+        var minute = ctx.gladia.mots[g.mots.length ? g.mots[0] : g.debut].temps;
+        if (memeNom(dominant, nom)) resultat = { etat: 'verifiee', minute: minute, detail: 'voix de ' + nom + ' pendant les mots cités' };
         else {
-          // Changement de voix à moins de 2 s : les premiers ou derniers mots d'une réplique sont parfois mal attribués.
-          var avant = ctx.gladia.mots[Math.max(0, g.debut - 1)], apres = ctx.gladia.mots[Math.min(ctx.gladia.mots.length - 1, g.fin)];
-          var proche = [avant, apres].some(function (x) { return x && x.nom === nom && Math.abs((x.temps || 0) - minute) < 30; }) ||
-            ctx.gladia.mots.slice(Math.max(0, g.debut - 8), g.fin + 8).some(function (x) { return x.nom === nom; });
-          resultat = proche ? { etat: 'limite', minute: minute, detail: 'en limite de réplique (voix de ' + dominant + ' pendant les mots cités)' }
+          // Changement de voix tout près : les premiers ou derniers mots d'une réplique sont parfois mal attribués.
+          var proche2 = ctx.gladia.mots.slice(Math.max(0, g.debut - 8), g.fin + 8).some(function (x) { return memeNom(x.nom, nom); });
+          resultat = proche2 ? { etat: 'limite', minute: minute, detail: 'en limite de réplique (voix de ' + dominant + ' pendant les mots cités)' }
             : { etat: 'mauvaise personne', minute: minute, detail: 'dite par ' + dominant + ', pas par ' + nom };
         }
       } else {
-        var phrase = ctx.whisper.mots[w.debut].phrase;
+        var phrase = phraseDeLaCitation(ctx.whisper, w);
         var nomPhrase = ctx.noms[phrase];
-        var minuteW = ctx.whisper.mots[w.debut].temps;
-        if (nomPhrase === nom) resultat = { etat: 'verifiee', minute: minuteW, detail: 'réplique de ' + nom + ' (texte de Whisper)' };
-        else if (ctx.noms[phrase - 1] === nom || ctx.noms[phrase + 1] === nom) resultat = { etat: 'limite', minute: minuteW, detail: 'en limite de réplique' };
+        var minuteW = ctx.whisper.mots[w.mots.length ? w.mots[0] : w.debut].temps;
+        if (memeNom(nomPhrase, nom)) resultat = { etat: 'verifiee', minute: minuteW, detail: 'réplique de ' + nom + ' (texte de Whisper)' };
+        else if (memeNom(ctx.noms[phrase - 1], nom) || memeNom(ctx.noms[phrase + 1], nom)) resultat = { etat: 'limite', minute: minuteW, detail: 'en limite de réplique' };
         else resultat = { etat: 'mauvaise personne', minute: minuteW, detail: 'dite par ' + (nomPhrase || NOM_VOIX_INCONNUE) + ', pas par ' + nom };
       }
+      if (w.score >= SEUIL_CITATION_RETABLIE && w.mots.length) resultat.phrase = phraseDeLaCitation(ctx.whisper, w);
       if (resultat.etat === 'mauvaise personne') return resultat;
-      // Nature : question et propos rapporté, d'après la phrase d'origine (texte de Whisper).
+      // Nature : question et propos rapporté, d'après la phrase qui contient les mots cités (texte de Whisper).
       if (w.score >= SEUIL_CITATION) {
-        var phraseOrigine = ctx.phrases[ctx.whisper.mots[w.fin - 1].phrase] || '';
+        var premierMot = w.mots.length ? w.mots[0] : w.debut;
+        var phraseOrigine = ctx.phrases[phraseDeLaCitation(ctx.whisper, w)] || '';
         var estQuestion = /\?\s*[»"”)]*\s*$/.test(phraseOrigine) || /\?\s*$/.test(citation);
-        var contexte = ctx.whisper.mots.slice(Math.max(0, w.debut - 15), w.debut).map(function (x) { return x.m; }).join(' ');
+        var contexte = ctx.whisper.mots.slice(Math.max(0, premierMot - 15), premierMot).map(function (x) { return x.m; }).join(' ');
+        resultat.phrase = phraseDeLaCitation(ctx.whisper, w);
         if (estQuestion && nature !== 'question') return { etat: 'question', minute: resultat.minute, detail: 'question présentée comme une opinion (« ' + phraseOrigine.slice(0, 120) + ' »)' };
         if (nature === 'affirme' && EXPRESSION_PROPOS_RAPPORTE.test(contexte)) {
           return { etat: 'propos rapporté', minute: resultat.minute, detail: 'propos rapporté présenté comme une opinion (avant : « …' + contexte.split(' ').slice(-10).join(' ') + ' »)' };
@@ -5151,7 +5301,8 @@
       return resultat;
     }
 
-    var EXPRESSION_TOUS = /(^|[^\p{L}])(tous|toutes|unanime|unanimement|l'ensemble des|tout le monde|chacun des intervenants)(?![\p{L}])/iu;
+    // « Tous » et ses équivalents (étape 15.6b : « les trois intervenants », « les invités », « chacun des invités »…).
+    var EXPRESSION_TOUS = /(^|[^\p{L}])(tous|toutes|unanime|unanimement|l'ensemble des|l’ensemble des|tout le monde|(chacun|chacune|aucun|aucune|l'un|l’un) des (deux |trois |quatre )?(intervenants|invités|participants|débatteurs)|ni l'un ni l'autre|ni l’un ni l’autre|les (deux|trois|quatre|cinq|2|3|4|5) (intervenants|invités|participants|orateurs|débatteurs|hommes|auteurs)|les invités|les intervenants|les participants|les débatteurs)(?![\p{L}])/iu;
 
     function lireJsonResume(texte) {
       var debut = texte.indexOf('{'), fin = texte.lastIndexOf('}');
@@ -5161,29 +5312,67 @@
 
     function citationAffichee(citation, verdict) {
       if (verdict.etat === 'introuvable') return citation + ' (citation non retrouvée)';
-      return '« ' + citation + ' »' + (verdict.minute !== undefined && verdict.minute !== null ? ' (' + texteMinute(verdict.minute) + ')' : '') +
+      return '« ' + (verdict.retablie || citation) + ' »' + (verdict.minute !== undefined && verdict.minute !== null ? ' (' + texteMinute(verdict.minute) + ')' : '') +
+        (verdict.retablie ? ' (citation rétablie d\'après la transcription)' : '') +
         (verdict.etat === 'limite' ? ' (non vérifié : limite de réplique)' : '');
     }
 
     var ETATS_RETIRES = ['mauvaise personne', 'question', 'propos rapporté'];
 
+    // Étape 15.6b : un fait ne doit rien ajouter au passage cité. Chaque chiffre et chaque nom propre (mot à majuscule
+    // hors début de phrase, hors noms de la liste) de sa description doit se trouver dans la phrase du passage ou ses
+    // voisines. Renvoie les mots absents (« Gaza » dans « 20 % des citoyens palestiniens à Gaza »).
+    function ajoutsAuPassage(ctx, description, phrase) {
+      if (phrase === undefined || phrase === null) return [];
+      var passage = [];
+      [phrase - 1, phrase, phrase + 1].forEach(function (p) { if (ctx.phrases[p]) passage = passage.concat(motsDeCitation(ctx.phrases[p])); });
+      var nomsListe = [];
+      ctx.intervenants.forEach(function (i) { nomsListe = nomsListe.concat(normaliserPhrase(i.nom).split(' ')); });
+      var candidats = [];
+      description.replace(/(^|[.!?:]\s+)?(\S+)/g, function (tout, debutPhrase, mot) {
+        var propre = mot.replace(/^[«"“(]+|[»"”),.;:!?]+$/g, '').replace(/^\p{Ll}[\u0027’]/u, '');   // « l’Assemblée » → « Assemblée »
+        if (/\d/.test(propre)) candidats.push(propre);
+        else if (!debutPhrase && tout.length && /^\p{Lu}[\p{L}\u0027’-]{2,}$/u.test(propre)) candidats.push(propre);
+        return tout;
+      });
+      return candidats.filter(function (c, k) {
+        if (candidats.indexOf(c) !== k) return false;
+        var mots = motsDeCitation(c);
+        return mots.length && mots.some(function (m) {
+          return nomsListe.indexOf(m) < 0 && !passage.some(function (x) { return motProche(x, m); });
+        });
+      });
+    }
+
     // Résumé ancré (Débat / émission avec voix) : la réponse JSON du modèle est vérifiée point par point, puis mise en
-    // forme. Rien ne disparaît en silence : les points retirés sont gardés avec leur raison.
+    // forme. Rien ne disparaît en silence : les points retirés (contraires au texte) et les points non vérifiés (citation
+    // introuvable, « À retenir » sans appui) sont gardés à part avec leur raison.
     // Renvoie { texte, verification } ou null si la réponse n'est pas un JSON lisible.
     function verifierResumeAncre(reponse, ctx) {
       var donnees = lireJsonResume(reponse);
       if (!donnees) return null;
-      var retires = [], points = [];
-      var bilan = { verifiees: 0, limites: 0, nonRetrouvees: 0, retires: 0 };
+      var retires = [], nonVerifies = [], points = [];
+      var bilan = { verifiees: 0, limites: 0, retablies: 0, nonRetrouvees: 0, retires: 0, nonVerifies: 0 };
       var noter = function (rubrique, texte, verdict) {
-        points.push({ rubrique: rubrique, texte: texte, etat: verdict.etat, minute: verdict.minute === undefined ? null : verdict.minute, detail: verdict.detail || '' });
-        if (verdict.etat === 'verifiee') bilan.verifiees++;
+        points.push({ rubrique: rubrique, texte: texte, etat: verdict.etat, minute: verdict.minute === undefined ? null : verdict.minute,
+          detail: verdict.detail || '', retablie: verdict.retablie || null });
+        if (verdict.retablie) bilan.retablies++;
+        else if (verdict.etat === 'verifiee') bilan.verifiees++;
         else if (verdict.etat === 'limite') bilan.limites++;
-        else if (verdict.etat === 'introuvable') bilan.nonRetrouvees++;
       };
       var retirer = function (rubrique, texte, raison) { retires.push({ rubrique: rubrique, texte: texte, raison: raison }); bilan.retires++; };
-      var nomsListe = ctx.intervenants.map(function (i) { return i.nom; });
+      var mettreDeCote = function (rubrique, texte, raison) { nonVerifies.push({ rubrique: rubrique, texte: texte, raison: raison }); bilan.nonVerifies++; };
       var chaine = function (x) { return typeof x === 'string' ? x.trim() : ''; };
+      // Noms ramenés à l'orthographe de la liste (« Michael » → « Michaël »).
+      var nomListe = function (nom) {
+        var trouve = ctx.intervenants.filter(function (i) { return memeNom(i.nom, nom); })[0];
+        return trouve ? trouve.nom : nom;
+      };
+      var nomsListe = ctx.intervenants.map(function (i) { return i.nom; });
+      // Points gardés, par identifiant (pour les appuis de « À retenir ») : { noms }.
+      var gardesParId = {};
+      var identifiant = function (x, lettre, k) { return chaine(x && x.id) || lettre + (k + 1); };
+
       var lignes = [];
       lignes.push('Sujet : ' + verifierCitationsLegeresDans(chaine(donnees.sujet), ctx.whisper).texte);
       lignes.push('', 'Intervenants :');
@@ -5192,14 +5381,16 @@
       // Positions, groupées par personne
       lignes.push('', 'Position de chaque intervenant :');
       var parPersonne = {};
-      (Array.isArray(donnees.positions) ? donnees.positions : []).forEach(function (p) {
-        var nom = chaine(p.nom), idee = chaine(p.idee), citation = chaine(p.citation), nature = chaine(p.nature) || 'affirme';
+      (Array.isArray(donnees.positions) ? donnees.positions : []).forEach(function (p, k) {
+        var nom = nomListe(chaine(p.nom)), idee = chaine(p.idee), citation = chaine(p.citation), nature = chaine(p.nature) || 'affirme';
         var prefixe = nature === 'question' ? 'Question — ' : nature === 'rapporte' ? 'Idée citée pour la discuter — ' : '';
         var descriptif = nom + ' : ' + prefixe + idee;
         if (EXPRESSION_TOUS.test(idee)) { retirer('Positions', descriptif + ' « ' + citation + ' »', '« tous » sans chaque personne nommée'); return; }
         var verdict = verifierCitation(ctx, nom, citation, nature);
         if (ETATS_RETIRES.indexOf(verdict.etat) >= 0) { retirer('Positions', descriptif + ' « ' + citation + ' »', verdict.etat + ' : ' + verdict.detail); return; }
+        if (verdict.etat === 'introuvable') { bilan.nonRetrouvees++; mettreDeCote('Positions', descriptif + ' « ' + citation + ' »', verdict.detail); return; }
         noter('Positions', descriptif, verdict);
+        gardesParId[identifiant(p, 'P', k)] = { noms: [nom] };
         (parPersonne[nom] = parPersonne[nom] || []).push(prefixe + idee + ' — ' + citationAffichee(citation, verdict));
       });
       nomsListe.concat(Object.keys(parPersonne).filter(function (n) { return nomsListe.indexOf(n) < 0; })).forEach(function (nom) {
@@ -5208,35 +5399,42 @@
         parPersonne[nom].forEach(function (x) { lignes.push('  - ' + x); });
       });
 
-      // Accords et désaccords : au moins deux personnes, chacune avec sa citation vérifiée.
-      var traiterCollectif = function (rubrique, liste, avecPosition) {
+      // Accords et désaccords : au moins deux personnes, chacune avec sa citation vérifiée telle quelle (une citation
+      // rétablie ne suffit pas à fonder un accord ou un désaccord : le point est mis de côté).
+      var traiterCollectif = function (rubrique, liste, lettre) {
         var gardes = [];
-        (Array.isArray(liste) ? liste : []).forEach(function (a) {
+        (Array.isArray(liste) ? liste : []).forEach(function (a, k) {
           var idee = chaine(a.idee);
           var personnes = (Array.isArray(a.personnes) ? a.personnes : []).map(function (x) {
-            return { nom: chaine(x.nom), citation: chaine(x.citation), position: chaine(x.position) };
+            return { nom: nomListe(chaine(x.nom)), citation: chaine(x.citation), position: chaine(x.position) };
           }).filter(function (x) { return x.nom; });
           var descriptif = idee + ' : ' + personnes.map(function (x) { return x.nom + (x.position ? ' (' + x.position + ')' : '') + ' « ' + x.citation + ' »'; }).join(' ; ');
-          var distincts = personnes.map(function (x) { return x.nom; }).filter(function (n, k, t) { return t.indexOf(n) === k; });
+          var distincts = personnes.map(function (x) { return x.nom; }).filter(function (n, j, t) { return t.indexOf(n) === j; });
           if (distincts.length < 2) { retirer(rubrique, descriptif, 'moins de deux personnes nommées'); return; }
           if (EXPRESSION_TOUS.test(idee) && nomsListe.some(function (n) { return distincts.indexOf(n) < 0; })) {
             retirer(rubrique, descriptif, '« tous » sans chaque personne nommée avec sa citation'); return;
           }
-          var verdicts = personnes.map(function (x) { return verifierCitation(ctx, x.nom, x.citation, avecPosition ? 'affirme' : 'affirme'); });
+          var verdicts = personnes.map(function (x) { return verifierCitation(ctx, x.nom, x.citation, 'affirme'); });
           var echec = -1;
-          verdicts.forEach(function (v, k) { if (echec < 0 && v.etat !== 'verifiee' && v.etat !== 'limite') echec = k; });
+          verdicts.forEach(function (v, j) { if (echec < 0 && ETATS_RETIRES.indexOf(v.etat) >= 0) echec = j; });
+          if (echec >= 0) { retirer(rubrique, descriptif, personnes[echec].nom + ' : ' + verdicts[echec].etat + ' (' + verdicts[echec].detail + ')'); return; }
+          verdicts.forEach(function (v, j) { if (echec < 0 && (v.etat === 'introuvable' || v.retablie)) echec = j; });
           if (echec >= 0) {
-            retirer(rubrique, descriptif, personnes[echec].nom + ' : ' + verdicts[echec].etat + ' (' + verdicts[echec].detail + ')'); return;
+            if (verdicts[echec].etat === 'introuvable') bilan.nonRetrouvees++;
+            mettreDeCote(rubrique, descriptif, personnes[echec].nom + ' : ' + (verdicts[echec].retablie
+              ? 'citation inexacte (phrase réelle : « ' + verdicts[echec].retablie.slice(0, 160) + ' »)' : verdicts[echec].detail));
+            return;
           }
-          verdicts.forEach(function (v, k) { noter(rubrique, idee + ' — ' + personnes[k].nom, v); });
-          gardes.push({ principal: !!a.principal, personnes: personnes, texte: '- ' + idee + ' : ' + personnes.map(function (x, k) {
-            return x.nom + (x.position ? ' (' + x.position + ')' : '') + ' ' + citationAffichee(x.citation, verdicts[k]);
+          verdicts.forEach(function (v, j) { noter(rubrique, idee + ' — ' + personnes[j].nom, v); });
+          gardesParId[identifiant(a, lettre, k)] = { noms: distincts };
+          gardes.push({ principal: !!a.principal, personnes: personnes, texte: '- ' + idee + ' : ' + personnes.map(function (x, j) {
+            return x.nom + (x.position ? ' (' + x.position + ')' : '') + ' ' + citationAffichee(x.citation, verdicts[j]);
           }).join(' ; ') });
         });
         return gardes;
       };
-      var accords = traiterCollectif('Points d\'accord', donnees.accords, false);
-      var desaccords = traiterCollectif('Points de désaccord', donnees.desaccords, true);
+      var accords = traiterCollectif('Points d\'accord', donnees.accords, 'A');
+      var desaccords = traiterCollectif('Points de désaccord', donnees.desaccords, 'D');
       // Désaccord principal entre les invités en tête : d'abord celui marqué « principal » entre invités, sinon le
       // premier qui oppose deux invités.
       var animateurs = ctx.intervenants.filter(function (i) { return EXPRESSION_ANIMATEUR.test(normaliserPhrase(i.role)); }).map(function (i) { return i.nom; });
@@ -5247,7 +5445,7 @@
           if (ctx.noms[i] && EXPRESSION_DONNER_PAROLE.test(normaliserPhrase(phrase))) donne[ctx.noms[i]] = (donne[ctx.noms[i]] || 0) + 1;
         });
         var premier = Object.keys(donne).sort(function (a, b) { return donne[b] - donne[a]; })[0];
-        if (premier && donne[premier] >= 2) animateurs = [premier];
+        if (premier && donne[premier] >= 2) animateurs = [nomListe(premier)];
       }
       var entreInvites = function (d) { return d.personnes.filter(function (x) { return animateurs.indexOf(x.nom) < 0; }).length >= 2; };
       var tete = desaccords.filter(function (d) { return d.principal && entreInvites(d); })[0] || desaccords.filter(entreInvites)[0];
@@ -5257,33 +5455,58 @@
 
       // Faits et chiffres
       var faits = [];
-      (Array.isArray(donnees.faits) ? donnees.faits : []).forEach(function (f) {
-        var nom = chaine(f.nom), fait = chaine(f.fait), citation = chaine(f.citation);
+      (Array.isArray(donnees.faits) ? donnees.faits : []).forEach(function (f, k) {
+        var nom = nomListe(chaine(f.nom)), fait = chaine(f.fait), citation = chaine(f.citation);
         var descriptif = 'Selon ' + nom + ', ' + fait;
         var verdict = verifierCitation(ctx, nom, citation, 'fait');
         if (ETATS_RETIRES.indexOf(verdict.etat) >= 0 && verdict.etat !== 'question') { retirer('Faits et chiffres', descriptif + ' « ' + citation + ' »', verdict.etat + ' : ' + verdict.detail); return; }
-        noter('Faits et chiffres', descriptif, verdict);
-        faits.push('- ' + descriptif + ' — ' + citationAffichee(citation, verdict.etat === 'question' ? Object.assign({}, verdict, { etat: 'verifiee' }) : verdict));
+        if (verdict.etat === 'introuvable') { bilan.nonRetrouvees++; mettreDeCote('Faits et chiffres', descriptif + ' « ' + citation + ' »', verdict.detail); return; }
+        // Description qui ajoute un chiffre ou un nom absent du passage : remplacée par la phrase réelle.
+        var ajouts = ajoutsAuPassage(ctx, fait, verdict.phrase);
+        if (ajouts.length) {
+          verdict = Object.assign({}, verdict, { retablie: verdict.retablie || ctx.phrases[verdict.phrase].trim(),
+            detail: verdict.detail + ' ; description du modèle écartée (' + ajouts.join(', ') + ' absent du passage)' });
+          descriptif = 'Selon ' + nom;
+        }
+        noter('Faits et chiffres', descriptif + (ajouts.length ? ' (description écartée : ' + fait + ')' : ''), verdict);
+        gardesParId[identifiant(f, 'F', k)] = { noms: [nom] };
+        faits.push('- ' + descriptif + ' — ' + citationAffichee(citation, verdict.etat === 'question' ? Object.assign({}, verdict, { etat: 'verifiee' }) : verdict) +
+          (ajouts.length ? ' (description du modèle écartée : « ' + ajouts.join(' », « ') + ' » absent du passage)' : ''));
       });
       if (faits.length) { lignes.push('', 'Faits et chiffres cités :'); lignes = lignes.concat(faits); }
 
-      // À retenir : pas d'attribution nouvelle, « tous » interdit, citations vérifiées légèrement.
+      // À retenir (étape 15.6b) : seulement des points ancrés. Chaque point cite les identifiants des points vérifiés qui
+      // l'appuient ; il n'est affiché que si tous ont été gardés et s'il ne nomme personne d'autre que leurs auteurs.
       var aRetenir = [];
       (Array.isArray(donnees.a_retenir) ? donnees.a_retenir : []).forEach(function (x) {
         var texte = chaine(typeof x === 'string' ? x : x && x.texte);
         if (!texte) return;
-        if (EXPRESSION_TOUS.test(texte)) { retirer('À retenir', texte, '« tous » sans chaque personne nommée avec sa citation'); return; }
+        var appuis = (x && Array.isArray(x.appuis) ? x.appuis : []).map(chaine).filter(Boolean);
+        var descriptif = texte + (appuis.length ? ' [appuis : ' + appuis.join(', ') + ']' : '');
+        if (EXPRESSION_TOUS.test(texte)) { retirer('À retenir', descriptif, '« tous » (ou « les trois intervenants »…) sans chaque personne nommée avec sa citation'); return; }
+        if (!appuis.length) { mettreDeCote('À retenir', descriptif, 'aucun point vérifié ne l\'appuie'); return; }
+        var manquants = appuis.filter(function (id) { return !gardesParId[id]; });
+        if (manquants.length) { mettreDeCote('À retenir', descriptif, 'appui non vérifié ou retiré : ' + manquants.join(', ')); return; }
+        var auteurs = [];
+        appuis.forEach(function (id) { gardesParId[id].noms.forEach(function (n) { if (auteurs.indexOf(n) < 0) auteurs.push(n); }); });
+        var texteNormalise = ' ' + normaliserPhrase(texte) + ' ';
+        var autres = nomsListe.filter(function (n) {
+          return auteurs.indexOf(n) < 0 && normaliserPhrase(n).split(' ').some(function (morceau) { return morceau.length >= 4 && texteNormalise.indexOf(' ' + morceau + ' ') >= 0; });
+        });
+        if (autres.length) { mettreDeCote('À retenir', descriptif, 'nomme ' + autres.join(', ') + ' sans point vérifié de sa part'); return; }
         aRetenir.push('- ' + verifierCitationsLegeresDans(texte, ctx.whisper).texte);
       });
       if (aRetenir.length) { lignes.push('', 'À retenir :'); lignes = lignes.concat(aRetenir); }
 
-      var texteBilan = 'Vérification des citations : ' + bilan.verifiees + ' vérifiée' + (bilan.verifiees > 1 ? 's' : '') +
+      var pluriel = function (n, mot) { return n + ' ' + mot + (n > 1 ? 's' : ''); };
+      var texteBilan = 'Vérification des citations : ' + pluriel(bilan.verifiees, 'vérifiée') +
+        (bilan.retablies ? ', ' + pluriel(bilan.retablies, 'rétablie') + ' d\'après la transcription' : '') +
         (bilan.limites ? ', ' + bilan.limites + ' non vérifiée' + (bilan.limites > 1 ? 's' : '') + ' (limite de réplique)' : '') +
-        (bilan.nonRetrouvees ? ', ' + bilan.nonRetrouvees + ' non retrouvée' + (bilan.nonRetrouvees > 1 ? 's' : '') : '') +
-        ', ' + bilan.retires + ' point' + (bilan.retires > 1 ? 's' : '') + ' retiré' + (bilan.retires > 1 ? 's' : '') +
-        (bilan.retires ? ' (voir « Points retirés par la vérification »)' : '') + '.';
+        ', ' + pluriel(bilan.retires, 'point') + ' retiré' + (bilan.retires > 1 ? 's' : '') +
+        (bilan.nonVerifies ? ', ' + pluriel(bilan.nonVerifies, 'point') + ' non vérifié' + (bilan.nonVerifies > 1 ? 's' : '') + ' mis de côté' : '') +
+        (bilan.retires || bilan.nonVerifies ? ' (voir les blocs repliés sous le résumé)' : '') + '.';
       lignes.push('', texteBilan);
-      return { texte: lignes.join('\n'), verification: { mode: 'ancré', bilan: bilan, texteBilan: texteBilan, points: points, retires: retires } };
+      return { texte: lignes.join('\n'), verification: { mode: 'ancré', bilan: bilan, texteBilan: texteBilan, points: points, retires: retires, nonVerifies: nonVerifies } };
     }
 
     // Vérification légère (canevas sans voix) : chaque citation entre guillemets (3 mots ou plus) doit exister dans le
@@ -5292,7 +5515,7 @@
       var trouvees = 0, nonRetrouvees = [];
       var resultat = texte.replace(/«\s*([^»]+?)\s*»|“([^”]+)”|"([^"\n]+)"/g, function (tout, a, b, c) {
         var citation = a || b || c;
-        if (normaliserPhrase(citation).split(' ').filter(Boolean).length < MOTS_MIN_CITATION) return tout;
+        if (!citationAssezLongue(motsDeCitation(citation))) return tout;
         if (trouverCitation(citation, flux).score >= SEUIL_CITATION) { trouvees++; return tout; }
         nonRetrouvees.push(citation);
         return citation + ' (citation non retrouvée)';
@@ -5674,6 +5897,16 @@
       retiresBloc.appendChild(titreRetires);
       retiresBloc.appendChild(texteRetires);
       tours.insertAdjacentElement('afterend', retiresBloc);
+      // Bloc replié « Points non vérifiés » (étape 15.6b) : citation introuvable, « À retenir » sans appui.
+      var nonVerifiesBloc = document.createElement('details');
+      nonVerifiesBloc.className = 'tranches-resume';
+      nonVerifiesBloc.hidden = true;
+      var titreNonVerifies = document.createElement('summary');
+      var texteNonVerifies = document.createElement('div');
+      texteNonVerifies.className = 'texte-tranches';
+      nonVerifiesBloc.appendChild(titreNonVerifies);
+      nonVerifiesBloc.appendChild(texteNonVerifies);
+      retiresBloc.insertAdjacentElement('afterend', nonVerifiesBloc);
       // « Reprendre le résumé » (après une interruption) : bouton à part, pour que « Refaire le résumé » relance
       // toujours un résumé complet.
       var boutonReprendre = document.createElement('button');
@@ -5731,8 +5964,9 @@
         if (resume && resume.attribution) details.push('attribution par les voix (' + resume.attribution.repliques + ' répliques)');
         if (resume && resume.verification && resume.verification.mode === 'ancré') {
           var b = resume.verification.bilan;
-          details.push('citations : ' + b.verifiees + ' vérifiées' + (b.limites ? ', ' + b.limites + ' non vérifiées' : '') +
-            (b.nonRetrouvees ? ', ' + b.nonRetrouvees + ' non retrouvées' : '') + ', ' + b.retires + ' points retirés');
+          details.push('citations : ' + b.verifiees + ' vérifiées' + (b.retablies ? ', ' + b.retablies + ' rétablies' : '') +
+            (b.limites ? ', ' + b.limites + ' en limite de réplique' : '') + ', ' + b.retires + ' points retirés' +
+            (b.nonVerifies !== undefined ? (b.nonVerifies ? ', ' + b.nonVerifies + ' non vérifiés' : '') : (b.nonRetrouvees ? ', ' + b.nonRetrouvees + ' non retrouvées' : '')));
         } else if (resume && resume.verification && (resume.verification.bilan.verifiees || resume.verification.bilan.nonRetrouvees)) {
           details.push('citations : ' + resume.verification.bilan.verifiees + ' retrouvées' + (resume.verification.bilan.nonRetrouvees ? ', ' + resume.verification.bilan.nonRetrouvees + ' non retrouvées' : ''));
         }
@@ -5748,6 +5982,11 @@
         retiresBloc.open = false;
         titreRetires.textContent = 'Points retirés par la vérification (' + retires.length + ')';
         texteRetires.textContent = retires.map(function (r) { return '[' + r.rubrique + '] ' + r.texte + '\n→ Raison : ' + r.raison; }).join('\n\n');
+        var nonVerifies = resume && resume.verification && resume.verification.nonVerifies ? resume.verification.nonVerifies : [];
+        nonVerifiesBloc.hidden = !nonVerifies.length;
+        nonVerifiesBloc.open = false;
+        titreNonVerifies.textContent = 'Points non vérifiés (' + nonVerifies.length + ')';
+        texteNonVerifies.textContent = nonVerifies.map(function (r) { return '[' + r.rubrique + '] ' + r.texte + '\n→ ' + r.raison; }).join('\n\n');
         tours.hidden = !(resume && resume.texteEtiquete);
         tours.open = false;
         texteDesTours.textContent = resume && resume.texteEtiquete ? resume.texteEtiquete : '';

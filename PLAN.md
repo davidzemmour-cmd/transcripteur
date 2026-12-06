@@ -225,6 +225,34 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
+### 15.6b — Vérification resserrée — **en cours (v25), sans appel au modèle en plus**
+**Test réel de la 15.6** (export du 6 décembre, 09 h 42, v24) : Lurçat, accords inventés et question prise pour opinion ont disparu. Restent :
+- faux retrait « question » : « pas moins de 10 000 morts civiles » (Prazan, 32:36) retiré à cause de la phrase suivante, une question rhétorique ;
+- fausses « citations non retrouvées » : « 19 députés » (Finkielkraut, 43:55, 2 mots), « 20 % des citoyens… » (Askolovitch, 44:53, « un peu plus » intercalé) ;
+- points « citation non retrouvée » affichés dans le résumé ;
+- contenu faux non attrapé : Prazan « utilise » le mot génocide (il le dit abject), Askolovitch « refuse » le mot (« je me fous du mot génocide »), « 20 % des citoyens palestiniens à Gaza » (citoyens d'Israël) ;
+- regroupements et synthèse faits par gpt-oss-20b (passage au secours au regroupement 1, cause non notée) : 3 réponses coupées (« length », réflexion 2 400 à 3 200 jetons), nouvel essai en réflexion basse maigre ; 22 408 jetons perdus ;
+- « À retenir » : « par les trois intervenants » non détecté ; désaccord central (Israël fasciste ou non, responsabilités) absent.
+- Coût réel : 12 appels, 75 090 jetons (tranches 35 713, 120b ; regroupements et synthèse 39 377, 20b).
+
+**Fait (code seul) :**
+- **Question** : seule compte la phrase qui contient le plus de mots réellement retrouvés de la citation (plus la phrase suivante).
+- **Recherche des citations** : nombres sous une seule forme (« 10 000 » = « 10000 », « 20% » = « 20 % » = « 20 pour cent », « dix-neuf » = 19), mots communs dans l'ordre avec 3 mots intercalés au plus (en plus de la ressemblance des lettres), 2 mots suffisent avec un chiffre, noms comparés sans accents (« Michael » = « Michaël », orthographe de la liste à l'affichage).
+- **Citation inexacte** : si une phrase réelle de la même personne en est proche (0,6 à 0,85), elle la remplace, « (citation rétablie d'après la transcription) ». Sinon, le point quitte le résumé pour le bloc replié **« Points non vérifiés »** (avec le passage le plus proche). Accord ou désaccord dont une citation est inexacte : mis de côté aussi.
+- **Faits** : chaque chiffre et chaque nom propre de la description doit être dans le passage cité (ou ses phrases voisines) ; sinon la description est écartée et la phrase réelle affichée (« Gaza » absent du passage : « 20 % des citoyens, un peu plus, sont des arabes palestiniens »).
+- **À retenir ancré** : chaque point cite les identifiants (P1, A1, D1, F1…) des points qui le fondent ; affiché seulement si tous ont été gardés et s'il ne nomme personne d'autre que leurs auteurs ; sans appui → « non vérifié ». « Tous » couvre aussi « les deux / trois intervenants », « les invités », « chacun des invités »…
+- **Modèle** : regroupements et synthèse du résumé ancré jamais avec gpt-oss-20b ; 120b indisponible → arrêt reprenable avec message. Regroupements en réflexion basse. Chaque refus de Groq noté dans le journal des appels (cause d'un passage au secours).
+- Outil `outils/rejeu_verif.js` : rejoue la vérification sur un export, sans réseau.
+- Version 15.6b (v25).
+
+**Rejeu sur l'export du 6 décembre** (même réponse du modèle, nouvelle vérification) : 10 000 morts gardé (32:35) ; 19 députés et 20 % vérifiés (43:55, 44:53), descriptions fausses (« à Gaza », « à l'Assemblée ») écartées pour la phrase réelle ; position de Prazan sur le mot génocide (« le mot génocide est abject », citation inexacte) et désaccord qui la reprend mis de côté ; « par les trois intervenants » retiré ; deux « À retenir » sans appui mis de côté (ancienne forme de réponse). 25 vérifications automatiques (vrai export) et chargement de la page sans erreur.
+
+**Pas encore fait (appels au modèle, à valider) :**
+- **Relecture du sens** (point 4) : un appel 120b en réflexion basse ; pour chaque point gardé, l'idée et le passage réel (phrase d'avant et d'après) ; réponse « soutient / contredit / déforme » ; les points « contredit » ou « déforme » passent dans les retirés. Seul moyen d'attraper « utilise » / « refuse » le mot génocide. Environ 5 000 jetons.
+- **Désaccord central** (point 7) : rubrique « Désaccords » obligatoire dans les notes de chaque tranche, et un appel « désaccords » sur les positions de toutes les tranches (opposition entre moments éloignés : Askolovitch à 5 et 12 min, Finkielkraut à 43 min sur « Israël fasciste »). Environ 6 000 jetons.
+
+**Coût** (débat de 51 min, d'après les jetons réels de l'export) : 15.6b telle quelle, 9 appels, environ 54 000 jetons (27 % du quota du jour de 120b) ; avec relecture et désaccords, 11 appels, environ 65 000 (33 %). La v24 a coûté 75 090 jetons, dont 22 408 perdus en réponses coupées.
+
 ### 15.6 — Résumé ancré — **pull request en cours**
 **Test réel de la 15.5b** (export du 2 décembre, 07 h 53) : attribution par les voix excellente ; erreurs restantes dans le résumé lui-même : « Alain affirme qu'il n'y a pas de civils innocents à Gaza » (il cite Pierre Lurçat pour le dénoncer), une question de l'animateur présentée comme son opinion, accords inventés (« Askolovitch et Prazan estiment… », « Tous jugent… », « Tous reconnaissent… »), désaccord central absent. Coût réel : 10 appels, 61 324 jetons.
 
