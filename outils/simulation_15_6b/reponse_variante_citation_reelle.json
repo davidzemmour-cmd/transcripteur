@@ -1,0 +1,11 @@
+{"sujet":"Débat sur le mot génocide (VARIANTE SIMULÉE : Prazan cité avec une phrase réelle)","positions":[
+ {"id":"P1","nom":"Claude Askolovitch","idee":"Il refuse d'utiliser le mot génocide pour Gaza.","nature":"affirme","citation":"je me fous du mot génocide"},
+ {"id":"P2","nom":"Michael Prazan","idee":"Il juge le mot génocide abject et l'utilise pour dénoncer l'oubli de la Shoah.","nature":"affirme","citation":"C'est un mot qui est abject, qui sert évidemment à souiller"},
+ {"id":"P3","nom":"Michael Prazan","idee":"Il affirme qu'il y avait pas moins de 10 000 morts civiles à Mossoul.","nature":"affirme","citation":"pas moins de 10 000 morts civiles"}],
+ "accords":[],
+ "desaccords":[{"id":"D1","idee":"Utilisation du terme génocide pour Gaza.","principal":true,"personnes":[
+   {"nom":"Claude Askolovitch","position":"refuse","citation":"je me fous du mot génocide"},
+   {"nom":"Michael Prazan","position":"utilise","citation":"C'est un mot qui est abject, qui sert évidemment à souiller"}]}],
+ "faits":[{"id":"F1","nom":"Claude Askolovitch","fait":"Il mentionne 20 % des citoyens palestiniens à Gaza.","citation":"20 % des citoyens sont des Arabes palestiniens"}],
+ "a_retenir":[{"texte":"Le mot génocide est jugé politiquement chargé par les trois intervenants.","appuis":["P1","P2"]},
+              {"texte":"Prazan rappelle le bilan de Mossoul.","appuis":["P3"]}]}

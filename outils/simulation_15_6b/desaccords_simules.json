@@ -1,0 +1,11 @@
+{
+  "SIMULE": "Réponse du modèle SIMULÉE (aucun appel réel). Les citations sont de vraies phrases de la transcription du 2 décembre ; seul le choix des oppositions est écrit à la main.",
+  "desaccords": [
+    {"idee": "Israël est-il un pays fasciste ?", "principal": false, "personnes": [
+      {"nom": "Claude Askolovitch", "position": "parle d'un pouvoir pré-fasciste, néo-fasciste, fasciste par moment", "citation": "Ce qui a caractérisé ce pouvoir pré-fasciste, néo-fasciste, fasciste par moment"},
+      {"nom": "Alain Finkielkraut", "position": "estime qu'Israël n'est pas un pays fasciste", "citation": "Israël n'est pas un pays fasciste"}]},
+    {"idee": "Responsabilité du Hamas et d'Israël dans la guerre de Gaza", "principal": true, "personnes": [
+      {"nom": "Michaël Prazan", "position": "met en avant la responsabilité du Hamas", "citation": "c'était une condition qui n'a jamais été soutenue ni remplie par le Hamas"},
+      {"nom": "Claude Askolovitch", "position": "refuse que les atrocités du Hamas dédouanent Israël", "citation": "les atrocités, Michael, ne dédouanent pas Israël"}]}
+  ]
+}
