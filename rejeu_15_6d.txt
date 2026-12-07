@@ -231,7 +231,7 @@ Mesure : positions ajoutées par l'appli via « israel » : 0
 OBJECTIF ATTEINT (scénario B)
 
 === Taille (jetons estimés, 3.5 caractères par jeton) ===
-Appel « thèmes du débat » : entrée 3300
+Appel « thèmes du débat » : entrée 3320
 Relecture, scénario A : 32 éléments, 2 appel(s), entrée 6285
 Relecture, scénario B : 35 éléments, 2 appel(s), entrée 6850
 Réel v26 : thèmes 6002, relecture 8042, sujet 2365 (jetons totaux, appels réussis et coupés)
