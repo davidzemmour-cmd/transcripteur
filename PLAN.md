@@ -48,6 +48,8 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15.4 bis | Passe « tours de parole » désactivée ; intervenants pour l'orthographe et le rôle de l'animateur, attribution seulement si le nom est annoncé |
 | 15.5a | Sonde Gladia : clé, reconnaissance des voix (piste son seule, suppression chez Gladia), minutage des phrases Whisper, export |
 | 15.5b | Association des voix aux noms (proposition automatique, validation), résumé Débat / émission sur le texte attribué, transcription par intervenant ; 96,0 % de phrases justes sur le débat |
+| 15.6 | Résumé ancré : citations vérifiées en code (existence, voix, question, propos rapporté), « Points retirés » |
+| 15.6b | Vérification resserrée (nombres, mots intercalés), relecture du sens, « Points non vérifiés », modèle principal seul pour la fin du résumé d'un débat |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -225,7 +227,36 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.6b — Vérification resserrée, relecture du sens, désaccords — **pull request en cours (v25)**
+### 15.6c — Notes vérifiées par tranche, résumé assemblé par l'appli — **en cours (v26), pull request après feu vert sur le rejeu**
+**Test réel de la 15.6b** (export v25, 120b, 76 103 jetons) : plus d'erreur affirmée, mais résumé trop pauvre. Les notes de tranche étaient riches (Askolovitch « pré-fasciste, néo-fasciste », « fascisation accélérée ») ; regroupements et synthèse ont perdu la matière : aucune position d'Askolovitch dans le résumé, désaccords tous retirés (dont Israël fasciste ou non), « toute personne qui n'a pas commis un crime est un innocent » retiré au lieu d'être rendu à Prazan, Kishinev (11:51) pris pour une question, « Michael rappelle … 19 députés », Mossoul étiqueté « idée citée pour la discuter ».
+
+**Seulement pour le canevas Débat / émission avec voix validées.** Réunion, Conférence et canevas personnels gardent la chaîne d'avant (tranches, regroupements, synthèse), sans changement.
+
+**Fait :**
+- **Tranches en JSON** (positions, accords, désaccords, faits, sujet ; citations de 5 à 20 mots d'un seul tenant ; qualifications, mots contestés et responsabilités en priorité). Les notes en texte libre (v24, v25, ou réponse non JSON) sont lues aussi : chaque « citation » devient un point au nom de l'intervenant nommé juste avant.
+- **Vérification par tranche, en code** : existence, voix, question, propos rapporté, faits (chiffres et noms propres du passage), doublons (même personne, même phrase). Aucun appel.
+- **Réattribution au lieu du retrait** : si la voix pendant les mots cités est nettement celle d'un autre intervenant de la liste, le point lui est rendu, avec « (attribué à X d'après la voix ; une note de la tranche disait Y) ». Voix inconnue ou hors liste : retiré, comme avant.
+- **Nature décidée par le code** : « Question — » seulement si la phrase de Whisper finit par « ? » **et** que Gladia, quand il a les mots cités, finit aussi sa phrase par « ? » (Kishinev : « ? » chez Whisper, « . » chez Gladia) ; « Idée citée pour la discuter — » seulement si une formule de propos rapporté précède la citation **dans la même phrase** (plus d'étiquette pour Mossoul, ni pour « le camp Netanyahou diabolise… » après « comme disait Netanyahou. »).
+- **Plus de regroupements ni de synthèse.** Trois appels après les tranches, modèle principal seul, chacun gardé pour « Reprendre » :
+  1. **Désaccords par thème et points essentiels** (réflexion basse) : le modèle reçoit les positions et faits vérifiés (identifiant, personne, minute, idée, citation) et ne rend que des identifiants : thèmes (4 au plus) avec deux camps ou plus, accords, positions essentielles par personne, 8 faits au plus. Le code construit chaque désaccord à partir des points vérifiés : aucune citation recopiée par le modèle. Thème refusé si un camp n'a pas de point vérifié ou si une personne est dans deux camps.
+  2. **Relecture du sens** des seuls points affichés (positions, faits, étiquette de chaque camp, opposition elle-même, accords).
+  3. **Sujet et « À retenir »** à partir des points gardés ; « À retenir » sans aucun nom de personne : l'appli ajoute les auteurs et la minute d'après les appuis ; un point qui nomme quelqu'un, sans appui, avec un appui écarté, ou avec un chiffre absent des citations de ses appuis va dans « Points non vérifiés ».
+- **5 positions par personne au plus** : d'abord celles d'un désaccord ou d'un accord, puis les essentielles (à défaut, une par tranche à tour de rôle). Le reste, et les faits non retenus, dans le bloc replié **« Autres points vérifiés (n) »**. « Points retirés » et « Points non vérifiés » restent.
+- Corrigés au passage : « 10 000 » lu « 10 » et « 000 » dans les faits ; premier mot d'une description pris pour un nom propre (« Environ »).
+- Désaccords entre tranches de la 15.6b supprimés (remplacés par les thèmes). Notes JSON affichées lisiblement dans « Voir les résumés par tranche ».
+- Version 15.6c (v26).
+
+**Rejeu sur l'export v25** (`outils/rejeu_15_6c.js`, sans réseau) : notes **réelles** des 6 tranches (texte libre v25), vérifiées et assemblées par le code de l'appli ; thèmes, relecture et sujet **simulés** (`outils/simulation_15_6c/`, écrits à la main, identifiants pris dans la liste réelle). Résultat : 47 positions vérifiées dans les notes (13 d'Askolovitch), 2 réattribuées (« guerre asymétrique » et « … est un innocent » rendues à Prazan). Contrôles : 7 sur 8.
+- OK : Askolovitch 5 positions dont « pré-fasciste » ; désaccord fascisme Askolovitch contre Finkielkraut (43:54) ; « innocent » à Prazan (43:01) avec la réattribution affichée ; Kishinev n'est pas une question ; « 19 députés » à Finkielkraut partout, « Michael rappelle… » mis de côté ; Mossoul sans étiquette.
+- **ÉCHEC : Prazan absent du désaccord fascisme.** Sa phrase de 23:34 (« même le fascisme me semble être un peu excessif ») n'est pas dans les notes v25 de la tranche 3 : rien en aval ne peut la faire revenir. La consigne des tranches JSON la demande en priorité ; seul un vrai résumé dira si le modèle la relève.
+- Limites vues : « fascisation accélérée », « horreur », « bouleversement total » (1 ou 2 mots) restent « non vérifiés » (citation trop courte) dans les notes v25 ; « les ennemis doivent être anéantis » (Finkielkraut, 39:28) est une lecture du livre de Lurçat que le code ne voit pas (gardée parmi les autres points ; à surveiller à la relecture).
+- Non-régression 15.6b : 25 vérifications sur 25 ; `objectif_15_6b.js` 6 sur 7 (il attend l'extrait « 20% des citoyens », la citation des notes « 20 % des citoyens, un peu plus… » est retrouvée telle quelle).
+
+**Test de bout en bout** (`outils/e2e_15_6c.js`, Chromium, fausse API Groq, tes données injectées ; tranche 3 en JSON écrite à la main) : 17 vérifications. 6 tranches puis thèmes, ni regroupement ni synthèse ; arrêt clair sur quota à la relecture, sans secours ; « Reprendre » ne refait que relecture et sujet ; tranche JSON lue (Prazan 23:34 dans le camp opposé à Askolovitch) ; réattribution affichée et comptée ; « 19 députés » avec Finkielkraut dans « À retenir » ; point écarté par la relecture dans « Points non vérifiés » ; blocs repliés ; canevas Réunion sur la même transcription : chaîne d'avant, aucun appel de la 15.6c ; aucune erreur JavaScript. `outils/e2e_15_6b.js` retiré (il testait la chaîne regroupements + synthèse du débat).
+
+**Coût estimé** (débat de 51 min, jetons réels v25 de l'export) : 10 appels, environ 51 000 jetons (48 000 à 58 000 ; 44 000 de tranches si une réponse est coupée et refaite), soit environ 25 % du quota du jour, contre 76 103 en v25. Détail : tranches 35 000 à 37 000 ; thèmes et points essentiels 3 800 (entrée mesurée au rejeu : 2 500) ; relecture 7 900 en 2 appels (33 points, entrée 5 900) ; sujet et « À retenir » 2 400 (entrée 1 460). **Durée** : 8 à 10 min (Groq compte entrée + réponse maximale demandée : environ 60 000 jetons réservés à 8 000 par minute).
+
+### 15.6b — Vérification resserrée, relecture du sens, désaccords — **fusionnée (v25)**
 **Test réel de la 15.6** (export du 6 décembre, 09 h 42, v24) : Lurçat, accords inventés et question prise pour opinion ont disparu. Restent :
 - faux retrait « question » : « pas moins de 10 000 morts civiles » (Prazan, 32:36) retiré à cause de la phrase suivante, une question rhétorique ;
 - fausses « citations non retrouvées » : « 19 députés » (Finkielkraut, 43:55, 2 mots), « 20 % des citoyens… » (Askolovitch, 44:53, « un peu plus » intercalé) ;
@@ -258,7 +289,7 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 **Coût estimé** (débat de 51 min, d'après les jetons réels de l'export) : 11 à 12 appels, environ 64 000 jetons (58 000 à 72 000), soit environ 32 % du quota du jour de gpt-oss-120b (v24 : 75 090, dont 22 408 perdus en réponses coupées). Détail : tranches 36 500 ; regroupements 11 800 ; synthèse 6 800 ; désaccords 3 800 ; relecture 5 000. **Durée** : environ 9 à 11 min (plancher de 8 min : 64 000 jetons à 8 000 par minute) ; le temps de génération des appels ne pèse presque rien (4 à 5 s chacun).
 
-### 15.6 — Résumé ancré — **pull request en cours**
+### 15.6 — Résumé ancré — **fusionnée (v24)**
 **Test réel de la 15.5b** (export du 2 décembre, 07 h 53) : attribution par les voix excellente ; erreurs restantes dans le résumé lui-même : « Alain affirme qu'il n'y a pas de civils innocents à Gaza » (il cite Pierre Lurçat pour le dénoncer), une question de l'animateur présentée comme son opinion, accords inventés (« Askolovitch et Prazan estiment… », « Tous jugent… », « Tous reconnaissent… »), désaccord central absent. Coût réel : 10 appels, 61 324 jetons.
 
 **Fait :**
