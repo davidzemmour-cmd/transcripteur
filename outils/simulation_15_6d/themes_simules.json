@@ -1,0 +1,11 @@
+{
+  "_note": "Réponse SIMULÉE de l'appel « thèmes du débat » de la 15.6d (consigne : 4 à 6 thèmes, titres neutres en question, questions des intervenants incluses). Écrite à la main pour le rejeu ; ce n'est pas une réponse du modèle. Les expressions « cherche » désignent des positions par leur citation, cherchées dans la liste réellement envoyée au modèle.",
+  "themes": [
+    { "titre": "Le 7 octobre est-il un pogrome ?", "cherche": ["P\\d+ .*la Razia ou le pogrome", "P\\d+ .*ne pense pas que ce soit un pogrome", "P\\d+ .*pogromes traditionnels", "P\\d+ .*Kishinev"] },
+    { "titre": "Israël devient-il fasciste ?", "cherche": ["P\\d+ .*fascisation", "P\\d+ .*le fascisme me semble", "P\\d+ .*pas un pays fasciste"] },
+    { "titre": "Le mot génocide convient-il pour Gaza ?", "cherche": ["P\\d+ .*crimes contre l'humanité", "P\\d+ .*me fous du mot génocide", "P\\d+ .*manière anodine", "P\\d+ .*pas neutre. Il est porteur", "P\\d+ .*Ce qui est porteur de mort, c'est la guerre", "P\\d+ .*empêche pas de penser"] },
+    { "titre": "Y a-t-il des innocents à Gaza ?", "cherche": ["P\\d+ .*est un innocent"] },
+    { "titre": "Israël est-il un État d'apartheid ?", "cherche": ["P\\d+ .*pas un pays fasciste", "P\\d+ .*ministres arabes", "P\\d+ .*20% des citoyens"] }
+  ],
+  "sujet_note": "Le sujet est repris mot pour mot de la vraie réponse de l'appel « sujet » de la v26."
+}

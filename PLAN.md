@@ -52,6 +52,7 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15.6b | Vérification resserrée (nombres, mots intercalés), relecture du sens, « Points non vérifiés », modèle principal seul pour la fin du résumé d'un débat |
 | 15.6c | Débat : notes vérifiées par tranche (JSON), résumé assemblé par l'appli, 5 positions par personne, réattribution d'après la voix |
 | 122 | Lisibilité : menu du bas toujours visible, onglets Transcription / Résumé, texte plus grand et réglable |
+| 15.6d | Débat : positions croisées par thème (sans camps), plus d'« À retenir », descriptions vérifiées mot à mot, citations en plusieurs morceaux rétablies, tranches en réflexion basse |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -228,6 +229,24 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 **Test réel** : sur le téléphone, avec la liste « Alain Finkielkraut : animateur / Claude Askolovitch : invité / Michaël Prazan : invité ».
 
 ## Étapes à venir
+
+### 15.6d — Positions croisées par thème, plus d'« À retenir » — **en cours (v28), pull request après feu vert sur le rejeu**
+**Test réel de la 15.6c** (export v26) : faux désaccord « fascisme » (Prazan et Finkielkraut d'accord, Askolovitch absent) ; « rien ne dédouane Israël » ajouté par le modèle ; « … est un innocent » (Prazan) replié ; 77 084 jetons, 4 tranches coupées en réflexion moyenne (environ 27 000 jetons perdus).
+
+**Fait (canevas Débat / émission avec voix validées seulement ; Réunion, Conférence et canevas personnels inchangés) :**
+- **Positions croisées par thème** : le modèle donne 4 à 6 titres neutres en forme de question (avec les questions des intervenants) et des identifiants ; l'appli affiche toutes les positions vérifiées du thème, groupées par personne, sans dire qui s'oppose ou s'accorde. Titre partisan (accord, désaccord, opposition, camps, « tous »…) → thème mis de côté. Complément par l'appli : positions dont la citation partage un mot de 6 lettres ou plus avec le titre, hors noms des intervenants et mots présents dans plus d'un tiers des positions. La relecture vérifie chaque lien position–thème. Thème avec moins de deux personnes → non affiché (« Points non vérifiés »).
+- **Plus d'« À retenir »** ni d'appel « sujet » : le sujet vient de l'appel des thèmes ; rubrique finale « Thèmes du débat » (titres + personnes).
+- **Autres positions de chaque intervenant** : 5 au plus, hors thèmes ; le reste replié.
+- **Description vérifiée mot à mot** : affichée seulement si ses mots importants (5 premières lettres, sans accents), nombres et négation sont dans la citation ; sinon citation seule et description dans « Points non vérifiés » (remplace la règle des faits de la 15.6b).
+- **Citation en plusieurs morceaux** (« … ») : chaque morceau vérifié, même personne, phrases consécutives (6 au plus) → passage réel complet affiché, « (passage complet rétabli d'après la transcription) » ; sinon mis de côté.
+- **Tranches du débat en réflexion basse** (limite de réponse 3 000 inchangée).
+- Version 15.6d (v27).
+
+**Rejeu sur l'export v26** (`outils/rejeu_15_6d.js`, sans réseau) : notes réelles des 6 tranches ; verdicts de relecture réels de la v26 quand le point est le même ; **simulés** : le lien position–thème (jamais relu en v26 : « soutient », sauf « Ma sœur vit en Israël » → deforme) et les points nouveaux. Scénario A : vraie réponse « thèmes » de la v26 ; scénario B : réponse 15.6d **simulée** (`outils/simulation_15_6d/`). Les 8 contrôles passent dans les deux scénarios (thème fascisme avec les trois ; pas d'« À retenir » ; « dédouane » absent du résumé ; contrôles 15.6c). **Limites constatées, non corrigées** : « israel » (11 positions sur 57, sous le tiers) fait entrer 10 à 18 positions sans rapport dans les thèmes qui contiennent « Israël » (« mon père… octobre 1973 », « ma sœur vit en Israël ») — seule la relecture réelle peut les écarter ; 65 descriptions sur environ 75 écartées (paraphrases), « Points non vérifiés » passe à 72-73 entrées ; « innocent » non affiché (thème à une seule personne : la citation de Finkielkraut sur les « civils innocents » est en morceaux dans le désordre) ; une position peut figurer dans 3 thèmes.
+
+**Test de bout en bout** (`outils/e2e_15_6d.js`, Chromium, fausse API) : 15 vérifications (6 tranches en réflexion basse, thèmes, pas d'appel sujet ; arrêt sur quota à la relecture, « Reprendre » ne refait que la relecture ; rubriques ; thème fascisme ; passage complet rétabli ; Réunion inchangée ; aucune erreur JavaScript). `outils/tests_verif_15_6b.js` : 25 sur 25. `outils/e2e_15_6c.js`, `outils/rejeu_15_6c.js` et `outils/simulation_15_6c/` retirés (ils testaient l'appel « sujet et À retenir », supprimé).
+
+**Coût estimé** (débat de 51 min) : 11 appels, environ 51 000 jetons (46 000 à 57 000) contre 77 084 en v26 : tranches environ 30 000 (6 × 5 000 en réflexion basse, d'après les reprises réelles de la v26), thèmes environ 5 000 (entrée 3 300), relecture environ 16 000 en 4 appels (57 éléments, entrée 12 100 : chaque position est relue pour chaque thème). **Durée** : 8 à 10 min (environ 69 000 jetons réservés à 8 000 par minute).
 
 ### 122 — Lisibilité — **en cours (v27)**
 Fusionnée avant la 15.6d (qui passe en v28). Ne touche ni à l'enregistrement, ni aux voix, ni à la chaîne de résumé.
