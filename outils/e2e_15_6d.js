@@ -1,11 +1,11 @@
-// Test de bout en bout de la 15.6c (Chromium) : tes données (export) injectées dans l'historique, fausse API Groq.
-// Réponses SIMULÉES : tranches 1, 2, 4, 5, 6 = vraies notes de l'export (texte libre, v25) ; tranche 3 = notes JSON écrites
-// à la main ; désaccords par thème, relecture et sujet = simulations de outils/simulation_15_6c/.
-// Usage : node outils/e2e_15_6c.js export.json dossier_de_sortie
+// Test de bout en bout de la 15.6d (Chromium) : tes données (export v26) injectées dans l'historique, fausse API Groq.
+// Réponses SIMULÉES : tranches = vraies notes JSON de l'export v26 renvoyées telles quelles ; thèmes du débat =
+// outils/simulation_15_6d/themes_simules.json ; relecture = « soutient » partout, sauf « Ma sœur vit en Israël » (deforme).
+// Usage : node outils/e2e_15_6d.js export_v26.json dossier_de_sortie
 const { chromium } = require('playwright'); const fs = require('fs'); const http = require('http'); const path = require('path');
-const DEPOT = path.join(__dirname, '..'), EXP = JSON.parse(fs.readFileSync(process.argv[2], 'utf8')), SIM = path.join(__dirname, 'simulation_15_6c');
-const lire = (f) => JSON.parse(fs.readFileSync(path.join(SIM, f), 'utf8'));
-const THEMES = lire('themes_simules.json'), SUJET = lire('sujet_simule.json'), TRANCHE3 = lire('tranche3_json_simulee.json');
+const DEPOT = path.join(__dirname, '..'), EXP = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const THEMES = JSON.parse(fs.readFileSync(path.join(__dirname, 'simulation_15_6d', 'themes_simules.json'), 'utf8'));
+const SUJET = 'Débat sur la signification du 7 octobre 2023, le vocabulaire du génocide et la nature du régime israélien.';
 const serveur = http.createServer((q, r) => { const f = path.join(DEPOT, q.url === '/' ? 'index.html' : q.url.split('?')[0]); fs.readFile(f, (e, d) => { if (e) { r.writeHead(404); r.end(); } else { r.writeHead(200, { 'content-type': f.endsWith('.html') ? 'text/html' : f.endsWith('.json') ? 'application/json' : 'text/javascript' }); r.end(d); } }); });
 const journal = []; let quotaRelecture = false;
 const ids = (contenu, cherche, prefixe) => cherche.map(x => { const re = new RegExp(x, 'i'); const l = contenu.split('\n').find(l => new RegExp('^' + prefixe + '\\d+ · ').test(l) && re.test(l)); return l ? l.split(' · ')[0] : null; }).filter(Boolean);
@@ -13,23 +13,21 @@ function reponse(corps) {
   const consignes = corps.messages[0].content, contenu = corps.messages[1].content; let texte, role;
   if (/^Tu prends, en français, les notes vérifiables/.test(consignes)) {
     const n = Number(contenu.match(/Morceau (\d+) sur/)[1]); role = 'tranche ' + n;
-    texte = n === 3 ? JSON.stringify(TRANCHE3) : EXP.resume.tranches[n - 1].texte;
+    texte = EXP.resume.tranches[n - 1].texte;
   } else if (/^Tu prépares, en français, le résumé intermédiaire/.test(consignes)) { role = 'tranche (ancienne chaîne)'; texte = 'Sujets abordés :\n- [~min 1] Notes de test.'; }
   else if (/^Tu fusionnes/.test(consignes)) { role = 'regroupement'; texte = 'Sujets abordés :\n- [~min 1] Notes fusionnées.'; }
   else if (/^Tu écris, en français, le résumé final/.test(consignes)) { role = 'synthèse'; texte = 'Résumé de réunion (test).'; }
-  else if (/^Tu regroupes/.test(consignes)) {
-    role = 'désaccords par thème';
-    texte = JSON.stringify({ desaccords: THEMES.desaccords.map(d => ({ theme: d.theme, principal: d.principal, camps: d.camps.map(c => ({ position: c.position, ids: ids(contenu, c.cherche, '[PF]') })) })),
-      accords: THEMES.accords.map(a => ({ theme: a.theme, ids: ids(contenu, a.cherche, '[PF]') })), essentielles: ids(contenu, THEMES.essentielles, 'P'), faits: ids(contenu, THEMES.faits, 'F') });
+  else if (/^Tu organises/.test(consignes)) {
+    role = 'thèmes du débat';
+    texte = JSON.stringify({ sujet: SUJET, themes: THEMES.themes.map(t => ({ titre: t.titre, ids: ids(contenu, t.cherche.map(c => c.replace(/^P\\d\+ \.\*/, '')), 'P') })),
+      essentielles: [], faits: [] });
   } else if (/^Tu relis/.test(consignes)) {
     role = 'relecture'; if (quotaRelecture) return { statut: 429, role, corps: { error: { message: 'Rate limit reached for model openai/gpt-oss-120b in organization on tokens per day (TPD). Please try again in 3h20m.' } }, entetes: { 'retry-after': '12000' } };
-    const verdicts = [...contenu.matchAll(/### (\S+)\nPoint du résumé : ([^\n]*)/g)].map(m => /vitrifié Mossoul/.test(m[2])
-      ? { id: m[1], verdict: 'deforme', raison: 'Prazan rapporte une phrase prononcée en France, pas un fait qu\'il établit.' }
+    const verdicts = [...contenu.matchAll(/### (\S+)\nPoint du résumé : ([^\n]*)/g)].map(m => /Ma sœur vit en Israël/.test(m[2]) && /porte sur la question/.test(m[2])
+      ? { id: m[1], verdict: 'deforme', raison: '(simulé) le propos ne porte pas sur cette question.' }
       : { id: m[1], verdict: 'soutient', raison: 'Le passage le dit.' });
     texte = JSON.stringify({ verdicts });
-  } else if (/^Tu écris, en français, le sujet/.test(consignes)) {
-    role = 'sujet et À retenir';
-    texte = JSON.stringify({ sujet: SUJET.sujet, a_retenir: SUJET.a_retenir.map(x => ({ texte: x.texte, appuis: x.cherche.map(c => { const l = contenu.split('\n').find(l => new RegExp(c, 'i').test(l)); return l ? l.split(' · ')[0] : 'X'; }) })) });
+  } else if (/^Tu écris, en français, le sujet/.test(consignes)) { role = 'sujet et À retenir'; texte = '{}';
   } else { role = 'inconnu'; texte = '{}'; }
   return { statut: 200, role, modele: corps.model, corps: { choices: [{ message: { content: texte }, finish_reason: 'stop' }], usage: { prompt_tokens: 100, completion_tokens: 100, total_tokens: 200 } } };
 }
@@ -66,9 +64,11 @@ function reponse(corps) {
   const msg1 = await p.textContent('#message-resume-historique');
   console.log('\nMessage après quota :', msg1.trim().slice(0, 300));
   const avant = journal.map(j => j.role);
-  test('6 tranches puis désaccords par thème, avant l\'arrêt', avant.filter(r => /^tranche \d/.test(r)).length === 6 && avant.includes('désaccords par thème'), avant.join(', '));
-  test('ni regroupement ni synthèse pour le débat', !avant.some(r => /regroupement|synthèse/.test(r)));
+  test('6 tranches en réflexion basse, puis thèmes du débat, avant l\'arrêt', avant.filter(r => /^tranche \d/.test(r)).length === 6 && avant.includes('thèmes du débat') &&
+    journal.filter(j => /^tranche \d/.test(j.role) && j.statut === 200).every(j => j.effort === 'low'), journal.filter(j => /^tranche \d/.test(j.role)).map(j => j.effort).join(','));
+  test('ni regroupement, ni synthèse, ni appel « sujet » pour le débat', !avant.some(r => /regroupement|synthèse|sujet/.test(r)));
   test('arrêt clair sur le quota (relecture), sans modèle de secours', /relecture/.test(msg1) && /secours/.test(msg1) && journal.filter(j => !/tranche/.test(j.role)).every(j => j.modele === 'openai/gpt-oss-120b'));
+  test('onglet Résumé ouvert tout seul au démarrage du résumé (étape 122)', await p.evaluate(() => document.querySelector('#zone-resume-historique').closest('.zone-transcription').classList.contains('onglet-resume')));
   test('bouton « Reprendre le résumé interrompu » visible', await p.evaluate(() => [...document.querySelectorAll('#zone-resume-historique button')].some(b => /Reprendre le résumé interrompu/.test(b.textContent) && !b.hidden)));
   // --- Scénario 2 : reprise, quota revenu
   quotaRelecture = false; const n1 = journal.length;
@@ -76,29 +76,27 @@ function reponse(corps) {
   await p.waitForTimeout(1500); await attendre(120000);
   const apres = journal.slice(n1).map(j => j.role);
   console.log('Appels après « Reprendre » :', apres.join(', '));
-  test('« Reprendre » ne refait ni les tranches ni les thèmes : relecture puis sujet seulement', apres.length >= 2 && apres.every(r => r === 'relecture' || r === 'sujet et À retenir') && apres[apres.length - 1] === 'sujet et À retenir', apres.join(','));
+  test('« Reprendre » ne refait ni les tranches ni les thèmes : relecture seulement', apres.length >= 1 && apres.every(r => r === 'relecture'), apres.join(','));
   const texte = await p.textContent('#texte-resume-historique');
-  test('résumé affiché, rubriques dans l\'ordre', /Sujet :[\s\S]*Position de chaque intervenant :[\s\S]*Points de désaccord :[\s\S]*Faits et chiffres cités :[\s\S]*À retenir :/.test(texte));
-  const askolo = (texte.split('- Claude Askolovitch :\n')[1] || '').split('\n- ')[0];
-  test('Askolovitch : au moins 2 positions, dont « pré-fasciste »', (askolo.match(/\n  - /g) || []).length + 1 >= 2 && /pré.fasciste/.test(askolo));
-  test('tranche 3 en JSON lue : « fascisme … excessif » (Prazan, 23:34) dans le désaccord fascisme, camp opposé à Askolovitch',
-    /fasciste \?[^\n]*:\n  - Claude Askolovitch[^\n]*\n  - [^\n]*Michaël Prazan[^\n]*fascisme me semble/.test(texte) || /fasciste \?[^\n]*:\n  - [^\n]*Prazan[^\n]*fascisme me semble[^\n]*\n  - Claude Askolovitch/.test(texte));
-  test('réattribution signalée (« toute personne … innocent » → Prazan)', /commis un crime est un innocent » \(43:0\d\) \(attribué à Michaël Prazan d'après la voix/.test(texte));
-  test('« 19 députés » dans À retenir avec Finkielkraut ; le point « Michael rappelle… » absent', /19 députés[^\n]*\(Alain Finkielkraut, 43:5\d\)/.test(texte) && !/Michael rappelle/.test(texte));
-  test('relecture : « Nous avons vitrifié Mossoul » écarté du résumé', !/vitrifié Mossoul/.test(texte));
+  fs.writeFileSync(path.join(process.argv[3], 'resume.txt'), texte);
+  test('résumé affiché, rubriques dans l\'ordre', /Sujet :[\s\S]*Positions croisées par thème :[\s\S]*Autres positions de chaque intervenant :[\s\S]*Faits et chiffres cités :[\s\S]*Thèmes du débat :/.test(texte));
+  test('aucun « À retenir »', !/À retenir/.test(texte));
+  const fascisme = (texte.split('- Israël devient-il fasciste ?\n')[1] || '').split(/\n- \S/)[0];
+  test('thème fascisme : Askolovitch, Prazan et Finkielkraut', ['Askolovitch', 'Prazan', 'Finkielkraut'].every(n => new RegExp('  - [^\n]*' + n + ' :').test(fascisme)));
+  test('« Ma sœur vit en Israël » écarté du thème par la relecture (simulée)', !/Ma sœur vit en Israël/.test(fascisme));
+  test('« rien ne dédouane » absent du résumé', !/d[ée]douane/i.test(texte));
+  test('passage complet rétabli (P40, 34:24) : « … c\'est la manière dont le gouvernement israélien a fait cette guerre … »', /c'est la manière dont le gouvernement israélien a fait cette guerre[^\n]*\(passage complet rétabli/.test(texte));
   const blocs = await p.evaluate(() => [...document.querySelectorAll('#zone-resume-historique details')].filter(d => !d.hidden).map(d => d.querySelector('summary').textContent));
   console.log('Blocs repliés :', blocs.join(' | '));
-  test('blocs repliés : retirés ou non vérifiés, et autres points vérifiés', blocs.some(x => /Points non vérifiés \(\d+\)/.test(x)) && blocs.some(x => /Autres points vérifiés \(\d+\)/.test(x)));
+  test('blocs repliés : non vérifiés et autres points vérifiés', blocs.some(x => /Points non vérifiés \(\d+\)/.test(x)) && blocs.some(x => /Autres points vérifiés \(\d+\)/.test(x)));
   await p.evaluate(() => { document.querySelectorAll('#zone-resume-historique details').forEach(d => { if (/Points (non vérifiés|retirés)|Autres points/.test(d.querySelector('summary').textContent)) d.open = true; }); });
   const nonVerifies = await p.evaluate(() => [...document.querySelectorAll('#zone-resume-historique details')].find(d => /Points non vérifiés/.test(d.querySelector('summary').textContent)).textContent);
-  test('« Points non vérifiés » : Mossoul (relecture) et « Michael rappelle » (nom dans À retenir) avec leur raison', /vitrifié Mossoul[\s\S]*relecture du sens/.test(nonVerifies) && /Michael rappelle[\s\S]*nomme une personne/.test(nonVerifies));
+  test('descriptions écartées comptées, pas listées dans « Points non vérifiés »', !/description écartée|dédouane/.test(nonVerifies) && /\d+ descriptions du modèle écartées/.test(texte));
+  test('thème « Y a-t-il des innocents à Gaza ? » affiché avec la seule position de Prazan (43:01)', /- Y a-t-il des innocents à Gaza \?\n  - Michaël Prazan :\n    - [^\n]*est un innocent[^\n]*\(43:01\)/.test(texte));
   const infos = await p.textContent('#infos-resume-historique'); console.log('Infos :', infos);
-  test('infos : réattributions comptées', /réattribuées d'après la voix/.test(infos));
-  const tranchesLisibles = await p.evaluate(() => { const d = [...document.querySelectorAll('#zone-resume-historique details')].find(x => /tranche/i.test(x.querySelector('summary').textContent)); return d ? d.textContent : ''; });
-  test('notes JSON de la tranche 3 affichées lisiblement (pas de JSON brut)', /Positions :\n- Claude Askolovitch : le Hamas est une abomination/.test(tranchesLisibles) && !/"positions"/.test(tranchesLisibles));
   await p.locator('#zone-resume-historique').scrollIntoViewIfNeeded();
   await p.locator('#zone-resume-historique').screenshot({ path: path.join(process.argv[3], 'zone_resume.png') });
-  // --- Scénario 3 : canevas Réunion sur la même transcription : chaîne d'avant (tranches, regroupements, synthèse).
+  // --- Scénario 3 : canevas Réunion sur la même transcription : chaîne d'avant (tranches, synthèse), réflexion inchangée.
   const n2 = journal.length;
   // Étape 122 : le choix du canevas et « Résumer » sont dans l'onglet Transcription.
   await p.click('#zone-resume-historique >> xpath=ancestor::div[contains(@class,"zone-transcription")] >> .onglets [data-onglet="transcription"]');
@@ -106,8 +104,7 @@ function reponse(corps) {
   await p.click(zone + ' [data-action="resumer"]'); await p.waitForTimeout(1500); await attendre(120000);
   const reunion = journal.slice(n2).map(j => j.role);
   console.log('Appels du canevas Réunion :', reunion.join(', '));
-  // (fausses notes très courtes : la synthèse se fait sans regroupement, comme avant la 15.6c)
-  test('Réunion : chaîne inchangée (tranches de l\'ancienne forme, puis synthèse ; aucun appel de la 15.6c)',
+  test('Réunion : chaîne inchangée (tranches de l\'ancienne forme, puis synthèse ; aucun appel de la 15.6d)',
     reunion.filter(r => r === 'tranche (ancienne chaîne)').length >= 2 && reunion[reunion.length - 1] === 'synthèse' &&
     !reunion.some(r => /thème|relecture|sujet|^tranche \d/.test(r)));
   fs.writeFileSync(path.join(process.argv[3], 'journal_appels.json'), JSON.stringify(journal, null, 1));
