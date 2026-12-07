@@ -90,7 +90,8 @@ function reponse(corps) {
   test('blocs repliés : non vérifiés et autres points vérifiés', blocs.some(x => /Points non vérifiés \(\d+\)/.test(x)) && blocs.some(x => /Autres points vérifiés \(\d+\)/.test(x)));
   await p.evaluate(() => { document.querySelectorAll('#zone-resume-historique details').forEach(d => { if (/Points (non vérifiés|retirés)|Autres points/.test(d.querySelector('summary').textContent)) d.open = true; }); });
   const nonVerifies = await p.evaluate(() => [...document.querySelectorAll('#zone-resume-historique details')].find(d => /Points non vérifiés/.test(d.querySelector('summary').textContent)).textContent);
-  test('« Points non vérifiés » : « rien ne dédouane » (description écartée) et thème « innocents » (une seule personne)', /dédouane[\s\S]*?description écartée/.test(nonVerifies) && /innocents à Gaza[\s\S]*?moins de deux personnes/.test(nonVerifies));
+  test('descriptions écartées comptées, pas listées dans « Points non vérifiés »', !/description écartée|dédouane/.test(nonVerifies) && /\d+ descriptions du modèle écartées/.test(texte));
+  test('thème « Y a-t-il des innocents à Gaza ? » affiché avec la seule position de Prazan (43:01)', /- Y a-t-il des innocents à Gaza \?\n  - Michaël Prazan :\n    - [^\n]*est un innocent[^\n]*\(43:01\)/.test(texte));
   const infos = await p.textContent('#infos-resume-historique'); console.log('Infos :', infos);
   await p.locator('#zone-resume-historique').scrollIntoViewIfNeeded();
   await p.locator('#zone-resume-historique').screenshot({ path: path.join(process.argv[3], 'zone_resume.png') });

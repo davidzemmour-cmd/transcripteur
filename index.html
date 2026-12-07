@@ -5837,6 +5837,7 @@
     // regrouper les désaccords par thème, relire le sens, écrire « Sujet » et « À retenir ».
     var POSITIONS_MAX_PAR_PERSONNE = 5;
     var THEMES_MIN = 4;
+    var MOTS_COMPLEMENT_POSITIONS_MAX = 6;   // un mot du titre ne sert au complément que s'il est dans 6 positions au plus
     var THEMES_MAX = 6;
     var FAITS_MAX = 8;
     var JETONS_MAX_REPONSE_THEMES = 2200;
@@ -6087,7 +6088,7 @@
     // sujets } ; positions et faits gardés, numérotés P1… et F1… dans l'ordre du débat.
     function verifierNotesTranches(tranches, ctx) {
       var positions = [], faits = [], retires = [], nonVerifies = [], sujets = [];
-      var bilan = { verifiees: 0, limites: 0, retablies: 0, reattribuees: 0, retires: 0, nonVerifies: 0, doublons: 0, notesTexte: 0 };
+      var bilan = { verifiees: 0, limites: 0, retablies: 0, reattribuees: 0, retires: 0, nonVerifies: 0, doublons: 0, notesTexte: 0, descriptionsEcartees: 0 };
       var parPhrase = {};
       tranches.forEach(function (t, n) {
         if (!t) return;
@@ -6115,9 +6116,10 @@
           if (item.idee) {
             var manquants = motsNonSoutenus(item.idee, item.citation);
             if (manquants.length) {
-              nonVerifies.push({ rubrique: rubrique, texte: c.nom + ' : ' + item.idee + ' « ' + item.citation + ' »', raison: 'description écartée : « ' +
-                manquants.join(' », « ') + ' » absent de la citation. Le résumé affiche la citation seule.' });
+              // La citation est vérifiée : la description écartée est seulement comptée (gardée dans l'export).
+              bilan.descriptionsEcartees++;
               item.ideeNotes = item.idee;
+              item.motsAbsents = manquants;
               item.idee = '';
               item.liee = false;
             }
@@ -6224,7 +6226,7 @@
       ctx.intervenants.forEach(function (i) { prefixesComplement(i.nom).forEach(function (x) { ignores[x] = 'nom'; }); });
       var frequence = {};
       v.positions.forEach(function (p) { prefixesComplement(p.citation).forEach(function (x) { frequence[x] = (frequence[x] || 0) + 1; }); });
-      Object.keys(frequence).forEach(function (x) { if (frequence[x] > v.positions.length / 3) ignores[x] = 'fréquent'; });
+      Object.keys(frequence).forEach(function (x) { if (frequence[x] > MOTS_COMPLEMENT_POSITIONS_MAX) ignores[x] = 'fréquent'; });
       var themes = [];
       brutsThemes.slice(0, THEMES_MAX).forEach(function (t) {
         var titre = chaineNote(t && (t.titre || t.theme));
@@ -6233,22 +6235,29 @@
           nonVerifies.push({ rubrique: 'Positions croisées par thème', texte: titre, raison: 'titre qui prend parti (accord, désaccord, opposition, camps, « tous »…) : thème non affiché' });
           return;
         }
-        var points = pointsDe(t.ids, 'position'), ajouts = [];
         var cles = prefixesComplement(titre).filter(function (x) { return !ignores[x]; });
-        if (cles.length) {
-          v.positions.forEach(function (p) {
-            if (points.indexOf(p) >= 0) return;
-            var communs = prefixesComplement(p.citation).filter(function (x) { return cles.indexOf(x) >= 0; });
-            if (communs.length) { points.push(p); ajouts.push(p); }
-          });
-        }
-        points.sort(function (a, b) { return (a.minute === null ? 1e9 : a.minute) - (b.minute === null ? 1e9 : b.minute); });
-        if (nomsDe(points).length < 2) {
-          nonVerifies.push({ rubrique: 'Positions croisées par thème', texte: titre, raison: 'moins de deux personnes avec une position vérifiée sur ce thème : thème non affiché' });
-          return;
-        }
-        themes.push({ id: 'T' + (themes.length + 1), titre: titre, points: points, ajouts: ajouts, motsComplement: cles });
+        themes.push({ id: 'T' + (themes.length + 1), titre: titre, points: pointsDe(t.ids, 'position'), ajouts: [], motsComplement: cles });
       });
+      // Complément par l'appli : une position que le modèle n'a mise dans aucun thème entre dans UN seul thème, celui
+      // dont le titre partage le plus de mots avec sa citation (à égalité, le premier).
+      var placees = {};
+      themes.forEach(function (t) { t.points.forEach(function (p) { placees[p.id] = true; }); });
+      v.positions.forEach(function (p) {
+        if (placees[p.id]) return;
+        var mots = prefixesComplement(p.citation), meilleur = null, score = 0;
+        themes.forEach(function (t) {
+          var n = t.motsComplement.filter(function (x) { return mots.indexOf(x) >= 0; }).length;
+          if (n > score) { score = n; meilleur = t; }
+        });
+        if (meilleur) { meilleur.points.push(p); meilleur.ajouts.push(p); }
+      });
+      themes = themes.filter(function (t) {
+        t.points.sort(function (a, b) { return (a.minute === null ? 1e9 : a.minute) - (b.minute === null ? 1e9 : b.minute); });
+        if (t.points.length) return true;
+        nonVerifies.push({ rubrique: 'Positions croisées par thème', texte: t.titre, raison: 'aucune position vérifiée sur ce thème : thème non affiché' });
+        return false;
+      });
+      themes.forEach(function (t, k) { t.id = 'T' + (k + 1); });
       bilan.ajoutsParLeCode = themes.reduce(function (n, t) { return n + t.ajouts.length; }, 0);
 
       // 2. Autres positions : 5 au plus par personne, hors thèmes ; les essentielles désignées par le modèle, sinon une
@@ -6307,10 +6316,8 @@
         });
       });
       themes = themes.filter(function (t) {
-        if (nomsDe(t.points).length >= 2) return true;
-        nonVerifies.push({ rubrique: 'Positions croisées par thème', texte: t.titre, raison: 'après la relecture du sens, moins de deux personnes sur ce thème : thème non affiché' +
-          (t.points.length ? ' (ses positions restantes sont dans « Autres points vérifiés »)' : '') });
-        t.points.forEach(function (p) { if (replies.indexOf(p) < 0) replies.push(p); });
+        if (t.points.length) return true;
+        nonVerifies.push({ rubrique: 'Positions croisées par thème', texte: t.titre, raison: 'après la relecture du sens, plus aucune position sur ce thème : thème non affiché' });
         return false;
       });
       themes.forEach(function (t) { t.id = 'T' + (themes.indexOf(t) + 1); });
@@ -6369,6 +6376,8 @@
         (bilan.reattribuees ? ', ' + pluriel(bilan.reattribuees, 'point') + ' réattribué' + (bilan.reattribuees > 1 ? 's' : '') + ' d\'après la voix' : '') +
         ', ' + pluriel(bilan.retires, 'point') + ' retiré' + (bilan.retires > 1 ? 's' : '') +
         (bilan.nonVerifies ? ', ' + pluriel(bilan.nonVerifies, 'point') + ' non vérifié' + (bilan.nonVerifies > 1 ? 's' : '') + ' mis de côté' : '') +
+        (bilan.descriptionsEcartees ? ', ' + pluriel(bilan.descriptionsEcartees, 'description') + ' du modèle écartée' + (bilan.descriptionsEcartees > 1 ? 's' : '') +
+          ' (mots absents de la citation : citation seule affichée)' : '') +
         (bilan.autresPositions ? ', ' + bilan.autresPositions + ' autre' + (bilan.autresPositions > 1 ? 's points vérifiés repliés' : ' point vérifié replié') : '') +
         (bilan.retires || bilan.nonVerifies || bilan.autresPositions ? ' (voir les blocs repliés sous le résumé)' : '') + '.' +
         (bilan.ajoutsParLeCode ? ' Thèmes : ' + pluriel(bilan.ajoutsParLeCode, 'position') + ' ajoutée' + (bilan.ajoutsParLeCode > 1 ? 's' : '') + ' par l\'appli (mot commun avec le titre).' : '') +
@@ -6384,7 +6393,7 @@
       sortie.verification = { mode: 'ancré', methode: 'tranches vérifiées, positions croisées par thème (15.6d)', bilan: bilan, texteBilan: texteBilan,
         points: gardees.concat(faitsGardes).map(function (p) {
           return { id: p.id, rubrique: p.sorte === 'fait' ? 'Faits et chiffres' : 'Positions', nom: p.nom, reattribueDe: p.reattribue || null, tranche: p.tranche,
-            citation: p.citation, citationNotes: p.citationNotes, ideeEcartee: p.ideeNotes || null, nature: p.nature, etat: p.etat, minute: p.minute };
+            citation: p.citation, citationNotes: p.citationNotes, ideeEcartee: p.ideeNotes || null, motsAbsents: p.motsAbsents || null, nature: p.nature, etat: p.etat, minute: p.minute };
         }),
         retires: retires, nonVerifies: nonVerifies,
         autresPositions: autresReplies.map(function (p) { return { id: p.id, texte: p.nom + ' : ' + textePosition(p), tranche: p.tranche }; })
