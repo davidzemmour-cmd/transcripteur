@@ -230,7 +230,7 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.6d — Positions croisées par thème, plus d’« À retenir » — **en cours (v28), pull request ouverte**
+### 15.6d — Positions croisées par thème, plus d'« À retenir » — **en cours (v28), pull request ouverte**
 **Test réel de la 15.6c** (export v26) : faux désaccord « fascisme » (Prazan et Finkielkraut d'accord, Askolovitch absent) ; « rien ne dédouane Israël » ajouté par le modèle ; « … est un innocent » (Prazan) replié ; 77 084 jetons, 4 tranches coupées en réflexion moyenne (environ 27 000 jetons perdus).
 
 **Fait (canevas Débat / émission avec voix validées seulement ; Réunion, Conférence et canevas personnels inchangés) :**
