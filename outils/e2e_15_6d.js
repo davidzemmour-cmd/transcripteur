@@ -68,6 +68,7 @@ function reponse(corps) {
     journal.filter(j => /^tranche \d/.test(j.role) && j.statut === 200).every(j => j.effort === 'low'), journal.filter(j => /^tranche \d/.test(j.role)).map(j => j.effort).join(','));
   test('ni regroupement, ni synthèse, ni appel « sujet » pour le débat', !avant.some(r => /regroupement|synthèse|sujet/.test(r)));
   test('arrêt clair sur le quota (relecture), sans modèle de secours', /relecture/.test(msg1) && /secours/.test(msg1) && journal.filter(j => !/tranche/.test(j.role)).every(j => j.modele === 'openai/gpt-oss-120b'));
+  test('onglet Résumé ouvert tout seul au démarrage du résumé (étape 122)', await p.evaluate(() => document.querySelector('#zone-resume-historique').closest('.zone-transcription').classList.contains('onglet-resume')));
   test('bouton « Reprendre le résumé interrompu » visible', await p.evaluate(() => [...document.querySelectorAll('#zone-resume-historique button')].some(b => /Reprendre le résumé interrompu/.test(b.textContent) && !b.hidden)));
   // --- Scénario 2 : reprise, quota revenu
   quotaRelecture = false; const n1 = journal.length;
