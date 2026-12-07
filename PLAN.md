@@ -50,6 +50,8 @@ Ce fichier est la référence commune pour tous les fils de travail. Le tenir à
 | 15.5b | Association des voix aux noms (proposition automatique, validation), résumé Débat / émission sur le texte attribué, transcription par intervenant ; 96,0 % de phrases justes sur le débat |
 | 15.6 | Résumé ancré : citations vérifiées en code (existence, voix, question, propos rapporté), « Points retirés » |
 | 15.6b | Vérification resserrée (nombres, mots intercalés), relecture du sens, « Points non vérifiés », modèle principal seul pour la fin du résumé d'un débat |
+| 15.6c | Débat : notes vérifiées par tranche (JSON), résumé assemblé par l'appli, 5 positions par personne, réattribution d'après la voix |
+| 122 | Lisibilité : menu du bas toujours visible, onglets Transcription / Résumé, texte plus grand et réglable |
 
 ## Défaut de Groq : phrases abîmées (étape 14 ter)
 
@@ -227,7 +229,18 @@ Régression vue au test réel de la 14 sexies (export de 20 h 37) : « …croyai
 
 ## Étapes à venir
 
-### 15.6c — Notes vérifiées par tranche, résumé assemblé par l'appli — **en cours (v26), pull request après feu vert sur le rejeu**
+### 122 — Lisibilité — **en cours (v27)**
+Fusionnée avant la 15.6d (qui passe en v28). Ne touche ni à l'enregistrement, ni aux voix, ni à la chaîne de résumé.
+- **Menu du bas toujours visible.** Défaut signalé sur Android 10, Chrome, appli installée : le menu disparaissait en faisant défiler l'écran Canevas / Intervenants / voix (Importer, détail de l'Historique) ; non reproduit en simulation. Correctif : la page ne défile plus ; seule la zone des écrans défile, entre le bandeau du haut et le menu, qui fait partie de la mise en page (hauteur de l'écran, 100dvh) au lieu d'être posé par-dessus. Le bandeau « Nouvelle version » se place juste au-dessus du menu. Position de défilement notée et rétablie sur la zone des écrans.
+- **Onglets Transcription | Résumé** sur Enregistrer, Importer et le détail de l'Historique. Transcription : texte, Copier / Partager / Télécharger, canevas, intervenants, voix, Résumer (et, dans l'Historique, les données brutes). Résumé : informations, texte, ses boutons, Refaire / Reprendre, blocs repliés. Résumé grisé tant qu'il n'y en a pas ; il s'ouvre tout seul quand un résumé démarre ; l'onglet choisi est retenu pour chaque écran. Si le résumé attend la validation des voix, l'onglet Transcription s'ouvre avec le rappel au-dessus de l'association.
+- **Lecture** : texte à lire en 17 px, interligne 1,7, largeur limitée à 68 caractères (sans effet sur un téléphone), boutons plus espacés (44 px de haut au moins). **Réglages > Taille du texte** : A− / A+, de 90 % à 140 %, gardé sur le téléphone ; agit sur la transcription, le résumé et les textes à lire (pas sur les boutons).
+- Version 122 (v27).
+
+**Test** (`outils/e2e_122.js`, Chromium, Android simulé 360 × 688 — écran sans barre d'adresse ni barre de navigation —, tactile, appli déclarée installée en **simulant** la réponse « standalone » de matchMedia, que ce Chromium n'émule pas ; ton export v26 injecté, fausse API) : 18 vérifications. Défilement au doigt jusqu'en bas de l'écran Canevas / Intervenants / voix : la zone défile, pas la page, menu collé au bas et touchable ; bandeau au-dessus du menu ; onglets (grisé, ouverture au démarrage, contenu de chaque onglet, onglet et position retenus après rechargement) ; 17 px / 1,7 ; A+ / A− gardés ; rien ne déborde à 120 % ni à 140 %. `outils/e2e_15_6c.js` adapté (choisir l'onglet Transcription avant le canevas) : 17 sur 17 ; `outils/tests_verif_15_6b.js` : 25 sur 25.
+
+**Limites** : le défaut du menu n'ayant pas été reproduit, seule l'essai sur ton téléphone confirmera la correction. Clavier ouvert : le menu reste au-dessus du clavier (la hauteur de l'écran diminue). Le « tirer pour actualiser » de Chrome ne se déclenche plus (la page ne défile plus).
+
+### 15.6c — Notes vérifiées par tranche, résumé assemblé par l'appli — **fusionnée (v26)**
 **Test réel de la 15.6b** (export v25, 120b, 76 103 jetons) : plus d'erreur affirmée, mais résumé trop pauvre. Les notes de tranche étaient riches (Askolovitch « pré-fasciste, néo-fasciste », « fascisation accélérée ») ; regroupements et synthèse ont perdu la matière : aucune position d'Askolovitch dans le résumé, désaccords tous retirés (dont Israël fasciste ou non), « toute personne qui n'a pas commis un crime est un innocent » retiré au lieu d'être rendu à Prazan, Kishinev (11:51) pris pour une question, « Michael rappelle … 19 députés », Mossoul étiqueté « idée citée pour la discuter ».
 
 **Seulement pour le canevas Débat / émission avec voix validées.** Réunion, Conférence et canevas personnels gardent la chaîne d'avant (tranches, regroupements, synthèse), sans changement.

@@ -25,15 +25,24 @@
       --couleur-succes: #2f7d32;
       --couleur-erreur: #c62828;
       --hauteur-navigation: 64px;
+      --echelle-texte: 1;   /* Réglages > Taille du texte (étape 122) */
+      --taille-lecture: calc(17px * var(--echelle-texte));
     }
     * { box-sizing: border-box; }
-    html, body { margin: 0; }
+    html, body { margin: 0; height: 100%; }
+    /* Étape 122 : la page ne défile pas ; seule la zone des écrans (main) défile, entre le bandeau du haut et le menu
+       du bas. Le menu fait partie de la mise en page (pas posé par-dessus) : il reste visible quoi qu'il arrive. */
     body {
       font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
       background: var(--couleur-fond);
       color: var(--couleur-texte);
-      overflow-x: hidden;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      height: 100dvh;
     }
+    header, nav, .bandeau-mise-a-jour { flex: none; }
 
     /* Bandeau du haut */
     header {
@@ -54,10 +63,7 @@
     .aide-installation { margin-top: 8px !important; line-height: 1.5; }
     .version-appli { margin-top: 32px !important; font-size: 13px; text-align: center; }
     /* Bandeau « Nouvelle version disponible », juste au-dessus de la barre du bas */
-    .avec-bandeau-mise-a-jour main { padding-bottom: calc(var(--hauteur-navigation) + 80px + env(safe-area-inset-bottom)); }
     .bandeau-mise-a-jour {
-      position: fixed; left: 0; right: 0;
-      bottom: calc(var(--hauteur-navigation) + env(safe-area-inset-bottom));
       width: 100%; border: none; border-radius: 0; padding: 14px 16px;
       background: var(--couleur-bandeau); color: #ffffff; font: inherit; font-weight: 600; cursor: pointer;
     }
@@ -65,8 +71,13 @@
 
     /* Zone des écrans */
     main {
-      padding: 24px 16px;
-      padding-bottom: calc(var(--hauteur-navigation) + 24px + env(safe-area-inset-bottom));
+      flex: 1 1 auto;
+      min-height: 0;
+      overflow-x: hidden;
+      overflow-y: auto;
+      overscroll-behavior-y: contain;
+      -webkit-overflow-scrolling: touch;
+      padding: 24px 16px 32px;
     }
     .ecran { display: none; }
     .ecran.actif { display: block; }
@@ -133,7 +144,9 @@
     }
     .zone-transcription .message { margin-top: 0 !important; }
     .texte-transcription {
-      line-height: 1.6;
+      font-size: var(--taille-lecture);
+      line-height: 1.7;
+      max-width: 68ch;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
       user-select: text;
@@ -142,8 +155,8 @@
     .texte-transcription:not(:empty) { margin-top: 8px; }
     .zone-transcription .bouton-secondaire { width: 100%; margin-top: 12px; }
     /* Barre Copier / Partager / Télécharger : visible seulement s'il y a du texte */
-    .actions-transcription { display: flex; gap: 8px; margin-top: 12px; }
-    .actions-transcription .bouton-secondaire { flex: 1; min-width: 0; margin-top: 0; padding: 10px 4px; font-size: 14px; }
+    .actions-transcription { display: flex; gap: 12px; margin-top: 16px; }
+    .actions-transcription .bouton-secondaire { flex: 1; min-width: 0; min-height: 44px; margin-top: 0; padding: 10px 6px; font-size: 15px; }
     .texte-transcription:empty + .actions-transcription { display: none; }
     .actions-transcription { flex-wrap: wrap; }
     .actions-transcription [data-action="resumer"] { flex-basis: 100%; }
@@ -199,7 +212,7 @@
       background: var(--couleur-carte);
       color: var(--couleur-texte);
     }
-    .groupe-boutons { display: flex; flex-direction: column; gap: 8px; margin-top: 16px; }
+    .groupe-boutons { display: flex; flex-direction: column; gap: 12px; margin-top: 16px; }
     .bouton-principal, .bouton-secondaire {
       font: inherit;
       font-size: 16px;
@@ -214,7 +227,7 @@
     .message.erreur { color: var(--couleur-erreur) !important; }
 
     /* Historique */
-    .ligne-boutons { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
+    .ligne-boutons { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 16px; }
     .ligne-boutons > button { flex: 1 1 auto; min-width: 0; }
     .bouton-danger {
       font: inherit; font-size: 16px; padding: 12px 16px; cursor: pointer;
@@ -261,12 +274,33 @@
     .ligne-case { display: flex; gap: 12px; align-items: flex-start; margin-top: 24px; line-height: 1.4; cursor: pointer; }
     .ligne-case input { width: 22px; height: 22px; margin: 0; flex-shrink: 0; }
 
+    /* Étape 122 : lecture plus aérée ; « Taille du texte » (Réglages) agit sur les textes à lire. */
+    .ecran p { font-size: calc(16px * var(--echelle-texte)); line-height: 1.6; }
+    .ecran .infos, .sous-titre, .extrait-carte, .exemples-voix, .tranches-resume { font-size: calc(14px * var(--echelle-texte)); }
+    .texte-direct, .texte-tranches { font-size: var(--taille-lecture); line-height: 1.7; max-width: 68ch; }
+    .texte-tranches { font-size: calc(15px * var(--echelle-texte)); }
+    .bouton-principal, .bouton-secondaire, .bouton-danger { min-height: 44px; }
+    .reglage-taille { display: flex; align-items: center; gap: 12px; }
+    .reglage-taille button { min-width: 64px; }
+    .reglage-taille output { min-width: 4em; text-align: center; font-weight: 600; }
+
+    /* Étape 122 : onglets Transcription | Résumé (Enregistrer, Importer, détail de l'Historique). */
+    .onglets { display: flex; gap: 0; margin: -12px -12px 12px; border-bottom: 1px solid var(--couleur-bordure); }
+    .onglets button {
+      flex: 1; min-height: 48px; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer;
+      background: none; border: none; border-bottom: 3px solid transparent; color: var(--couleur-texte-discret);
+    }
+    .onglets button.actif { color: var(--couleur-accent); border-bottom-color: var(--couleur-accent); }
+    .onglets button:disabled { opacity: 0.4; cursor: default; }
+    .zone-transcription > .titre-zone, .zone-resume > .titre-zone { display: none; }
+    .zone-transcription .zone-resume { margin-top: 0; padding-top: 0; border-top: none; }
+    .zone-transcription.onglet-resume > :not(.onglets):not(.zone-resume) { display: none !important; }
+    .zone-transcription:not(.onglet-resume) > .zone-resume { display: none !important; }
+
     /* Barre de navigation du bas */
     nav {
-      position: fixed;
-      left: 0;
-      right: 0;
-      bottom: 0;
+      position: relative;
+      z-index: 2;
       display: flex;
       background: var(--couleur-carte);
       border-top: 1px solid var(--couleur-bordure);
@@ -335,6 +369,7 @@
       </div>
 
       <div id="zone-transcription" class="zone-transcription" hidden>
+        <div class="onglets" role="tablist" aria-label="Transcription ou résumé"><button type="button" role="tab" data-onglet="transcription" class="actif" aria-selected="true">Transcription</button><button type="button" role="tab" data-onglet="resume" aria-selected="false" disabled>Résumé</button></div>
         <div class="titre-zone">Transcription</div>
         <p id="message-transcription" class="message" role="status"></p>
         <div id="texte-transcription" class="texte-transcription"></div>
@@ -379,6 +414,7 @@
       </div>
 
       <div id="zone-transcription-import" class="zone-transcription" hidden>
+        <div class="onglets" role="tablist" aria-label="Transcription ou résumé"><button type="button" role="tab" data-onglet="transcription" class="actif" aria-selected="true">Transcription</button><button type="button" role="tab" data-onglet="resume" aria-selected="false" disabled>Résumé</button></div>
         <div class="titre-zone">Transcription</div>
         <p id="message-transcription-import" class="message" role="status"></p>
         <div id="texte-transcription-import" class="texte-transcription"></div>
@@ -434,6 +470,7 @@
         </div>
 
         <div class="zone-transcription">
+          <div class="onglets" role="tablist" aria-label="Transcription ou résumé"><button type="button" role="tab" data-onglet="transcription" class="actif" aria-selected="true">Transcription</button><button type="button" role="tab" data-onglet="resume" aria-selected="false" disabled>Résumé</button></div>
           <div class="titre-zone">Transcription</div>
           <p id="message-detail-historique" class="message" role="status" hidden></p>
           <div id="texte-transcription-historique" class="texte-transcription"></div>
@@ -549,6 +586,14 @@
       </div>
       <p id="message-canevas" class="message" role="status"></p>
 
+      <label class="etiquette" id="etiquette-taille-texte">Taille du texte</label>
+      <div class="reglage-taille" role="group" aria-labelledby="etiquette-taille-texte">
+        <button type="button" id="bouton-texte-moins" class="bouton-secondaire" aria-label="Texte plus petit">A−</button>
+        <output id="valeur-taille-texte">100 %</output>
+        <button type="button" id="bouton-texte-plus" class="bouton-secondaire" aria-label="Texte plus grand">A+</button>
+      </div>
+      <p class="infos">Agit sur la transcription, le résumé et les textes à lire ; gardé sur ce téléphone.</p>
+
       <label class="etiquette">Installation sur le téléphone</label>
       <p id="etat-installation"></p>
       <button type="button" id="bouton-installer" class="bouton-principal bouton-pleine-largeur" hidden>Installer l'appli</button>
@@ -570,7 +615,78 @@
   <script>
     // Version de l'appli, affichée en bas de Réglages et notée dans les diagnostics.
     // À changer à chaque étape, en même temps que VERSION_CACHE dans service-worker.js (même numéro « vNN »).
-    var VERSION_APPLI = '15.6c (v26)';
+    var VERSION_APPLI = '122 (v27)';
+
+    // Étape 122 : seule la zone des écrans (main) défile ; le menu du bas fait partie de la mise en page.
+    var zoneEcrans = document.querySelector('main');
+    function lireDefilement() { return zoneEcrans.scrollTop; }
+    function defilerA(y) { zoneEcrans.scrollTop = y; }
+
+    // Étape 122 : « Taille du texte » (Réglages), de 90 % à 140 %, gardée sur ce téléphone.
+    var NOM_STOCKAGE_TAILLE_TEXTE = 'transcripteur_taille_texte';
+    var TAILLES_TEXTE = [90, 100, 110, 120, 130, 140];
+    function lireTailleTexte() {
+      var t = 100;
+      try { t = Number(localStorage.getItem(NOM_STOCKAGE_TAILLE_TEXTE)) || 100; } catch (e) {}
+      return TAILLES_TEXTE.indexOf(t) >= 0 ? t : 100;
+    }
+    function appliquerTailleTexte(t) {
+      document.documentElement.style.setProperty('--echelle-texte', String(t / 100));
+      var valeur = document.getElementById('valeur-taille-texte');
+      if (valeur) valeur.textContent = t + ' %';
+      var moins = document.getElementById('bouton-texte-moins'), plus = document.getElementById('bouton-texte-plus');
+      if (moins) moins.disabled = t <= TAILLES_TEXTE[0];
+      if (plus) plus.disabled = t >= TAILLES_TEXTE[TAILLES_TEXTE.length - 1];
+    }
+    function changerTailleTexte(sens) {
+      var k = TAILLES_TEXTE.indexOf(lireTailleTexte()) + sens;
+      if (k < 0 || k >= TAILLES_TEXTE.length) return;
+      try { localStorage.setItem(NOM_STOCKAGE_TAILLE_TEXTE, String(TAILLES_TEXTE[k])); } catch (e) {}
+      appliquerTailleTexte(TAILLES_TEXTE[k]);
+    }
+    appliquerTailleTexte(lireTailleTexte());
+    document.getElementById('bouton-texte-moins').addEventListener('click', function () { changerTailleTexte(-1); });
+    document.getElementById('bouton-texte-plus').addEventListener('click', function () { changerTailleTexte(1); });
+
+    // Étape 122 : onglets Transcription | Résumé. L'onglet Résumé est grisé tant que la zone du résumé est cachée ;
+    // l'onglet choisi est retenu pour chaque écran (sur ce téléphone).
+    var NOM_STOCKAGE_ONGLETS = 'transcripteur_onglets';
+    function lireOngletsRetenus() {
+      try { return JSON.parse(localStorage.getItem(NOM_STOCKAGE_ONGLETS) || '{}') || {}; } catch (e) { return {}; }
+    }
+    function majOnglets(zoneTranscription) {
+      var zoneResume = zoneTranscription.querySelector('.zone-resume');
+      var voulu = lireOngletsRetenus()[zoneTranscription.id || zoneResume.id] === 'resume' && !zoneResume.hidden ? 'resume' : 'transcription';
+      zoneTranscription.classList.toggle('onglet-resume', voulu === 'resume');
+      zoneTranscription.querySelectorAll('.onglets [data-onglet]').forEach(function (b) {
+        var actif = b.dataset.onglet === voulu;
+        b.classList.toggle('actif', actif);
+        b.setAttribute('aria-selected', actif ? 'true' : 'false');
+        if (b.dataset.onglet === 'resume') b.disabled = zoneResume.hidden;
+      });
+    }
+    // zone : la zone du résumé (ou un élément à l'intérieur de la zone de transcription).
+    function ouvrirOnglet(zone, onglet) {
+      var zoneTranscription = zone.closest('.zone-transcription');
+      if (!zoneTranscription) return;
+      var retenus = lireOngletsRetenus();
+      retenus[zoneTranscription.id || zoneTranscription.querySelector('.zone-resume').id] = onglet;
+      try { localStorage.setItem(NOM_STOCKAGE_ONGLETS, JSON.stringify(retenus)); } catch (e) {}
+      majOnglets(zoneTranscription);
+    }
+    document.querySelectorAll('.zone-transcription').forEach(function (zoneTranscription) {
+      var zoneResume = zoneTranscription.querySelector('.zone-resume');
+      if (!zoneResume) return;
+      zoneTranscription.querySelectorAll('.onglets [data-onglet]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          ouvrirOnglet(zoneTranscription, b.dataset.onglet);
+          var haut = zoneTranscription.getBoundingClientRect().top - zoneEcrans.getBoundingClientRect().top;
+          if (haut < 0) defilerA(lireDefilement() + haut - 8); // le début de l'onglet reste visible
+        });
+      });
+      new MutationObserver(function () { majOnglets(zoneTranscription); }).observe(zoneResume, { attributes: true, attributeFilter: ['hidden'] });
+      majOnglets(zoneTranscription);
+    });
 
     // Affiche l'écran demandé ("enregistrer", "importer", "historique" ou "reglages")
     // et met son bouton de navigation en surbrillance.
@@ -583,7 +699,7 @@
       });
       if (nomEcran === 'historique') { fermerDetailHistorique(); afficherHistorique(); }
       ecranActuel = nomEcran;
-      if (!restaurationEnCours) window.scrollTo(0, 0);
+      if (!restaurationEnCours) defilerA(0);
       noterPosition();
     }
 
@@ -604,13 +720,13 @@
       var position = {
         ecran: ecranActuel,
         entree: ecranActuel === 'historique' && detail && !detail.hidden && typeof entreeDetail !== 'undefined' && entreeDetail ? entreeDetail.id : null,
-        defilement: Math.round(window.scrollY),
+        defilement: Math.round(lireDefilement()),
         date: Date.now()
       };
       try { localStorage.setItem(NOM_STOCKAGE_POSITION, JSON.stringify(position)); } catch (e) {}
     }
 
-    window.addEventListener('scroll', function () {
+    zoneEcrans.addEventListener('scroll', function () {
       clearTimeout(minuteurPosition);
       minuteurPosition = setTimeout(noterPosition, 300);
     }, { passive: true });
@@ -640,7 +756,7 @@
         // Deux images plus tard, le temps que le texte soit mis en page.
         requestAnimationFrame(function () {
           requestAnimationFrame(function () {
-            window.scrollTo(0, position.defilement || 0);
+            defilerA(position.defilement || 0);
             restaurationEnCours = false;
             noterPosition();
           });
@@ -6904,6 +7020,7 @@
 
       function signaler(texteMessage) {
         zone.hidden = false;
+        ouvrirOnglet(zone, 'resume');
         afficherMessageDans(message, texteMessage, 'erreur');
         zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
       }
@@ -6919,7 +7036,7 @@
         if (options.occupe()) { signaler('Transcription en cours : le résumé pourra être lancé à la fin.'); return; }
         var transcription = options.elementTexte.textContent.trim();
         if (!transcription) { signaler('Pas de texte à résumer.'); return; }
-        if (mode === 'premier' && texte.textContent) { zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
+        if (mode === 'premier' && texte.textContent) { ouvrirOnglet(zone, 'resume'); zone.scrollIntoView({ behavior: 'smooth', block: 'start' }); return; }
         try {
           lancerSansFiltre(mode, transcription);
         } catch (erreur) {
@@ -6953,6 +7070,12 @@
             var texteVoix = textesParVoix(transcription, Object.assign({}, donneesVoix, { association: null }));
             if (texteVoix) {
               signaler('Valide d\'abord l\'association des voix (sous la liste des intervenants), ou choisis un autre canevas.');
+              // Étape 122 : l'association est dans l'onglet Transcription ; le rappel y est répété.
+              ouvrirOnglet(zone, 'transcription');
+              var rappelAssociation = panneauAssociation.querySelector('.rappel-association') || document.createElement('p');
+              rappelAssociation.className = 'message erreur rappel-association';
+              rappelAssociation.textContent = 'Valide d\'abord l\'association des voix ci-dessous, ou choisis un autre canevas.';
+              panneauAssociation.insertBefore(rappelAssociation, panneauAssociation.firstChild);
               panneauAssociation.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
               return;
             }
@@ -6981,6 +7104,7 @@
         boutonReprendre.hidden = true;
         afficher(null);
         zone.hidden = false;
+        ouvrirOnglet(zone, 'resume'); // étape 122 : l'onglet Résumé s'ouvre quand un résumé démarre
         afficherMessageDans(message, (mode === 'reprendre' ? 'Reprise du résumé…' : 'Résumé en cours…') +
           (etiqueter ? ' (d\'abord les tours de parole, puis le résumé : plusieurs minutes pour un long débat ; garde l\'appli ouverte)' : ''), '');
         zone.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -7730,11 +7854,11 @@
       return lireHistorique().then(function (entrees) {
         // Reconstruite à part puis remplacée d'un coup, et la position de défilement est remise :
         // un rafraîchissement (entrée mise à jour en arrière-plan) ne fait pas remonter la liste.
-        var position = window.scrollY;
+        var position = lireDefilement();
         var nouvelle = document.createDocumentFragment();
         entrees.forEach(function (entree) { nouvelle.appendChild(creerCarteHistorique(entree)); });
         listeHistorique.replaceChildren(nouvelle);
-        if (window.scrollY !== position) window.scrollTo(0, position);
+        if (lireDefilement() !== position) defilerA(position);
         historiqueVide.hidden = entrees.length > 0;
         boutonExporterHistorique.disabled = entrees.length === 0;
         boutonModeSelection.disabled = entrees.length === 0;
@@ -7865,7 +7989,7 @@
         boutonSupprimerAudioHistorique.disabled = !entree.texte; // sans texte, l'audio est tout ce qui reste
         // En haut seulement à l'ouverture d'une autre entrée : un simple rafraîchissement de la même entrée
         // (par exemple à chaque tranche d'un résumé long) garde la position de lecture.
-        if (!memeEntree) window.scrollTo(0, 0);
+        if (!memeEntree) defilerA(0);
         noterPosition();
 
         if (!entree.aAudio) {
@@ -8503,7 +8627,6 @@
       navigator.serviceWorker.addEventListener('controllerchange', function () {
         if (avaitDejaUnServiceWorker) {
           bandeauMiseAJour.hidden = false;
-          document.body.classList.add('avec-bandeau-mise-a-jour'); // le bas de l'écran reste visible au-dessus du bandeau
         }
         avaitDejaUnServiceWorker = true;
       });

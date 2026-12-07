@@ -100,6 +100,8 @@ function reponse(corps) {
   await p.locator('#zone-resume-historique').screenshot({ path: path.join(process.argv[3], 'zone_resume.png') });
   // --- Scénario 3 : canevas Réunion sur la même transcription : chaîne d'avant (tranches, regroupements, synthèse).
   const n2 = journal.length;
+  // Étape 122 : le choix du canevas et « Résumer » sont dans l'onglet Transcription.
+  await p.click('#zone-resume-historique >> xpath=ancestor::div[contains(@class,"zone-transcription")] >> .onglets [data-onglet="transcription"]');
   await p.selectOption(zone + ' [data-choix-canevas]', 'reunion');
   await p.click(zone + ' [data-action="resumer"]'); await p.waitForTimeout(1500); await attendre(120000);
   const reunion = journal.slice(n2).map(j => j.role);
